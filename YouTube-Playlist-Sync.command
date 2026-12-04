@@ -159,7 +159,7 @@ download_series_poster() {
     fi
   fi
   rm -rf "$poster_tmp"
-  say "WARNING: could not retrieve the first playlist video\x27s thumbnail for poster.jpg."
+  say "WARNING: could not retrieve the first playlist video thumbnail for poster.jpg."
   return 1
 }
 sync_one() {
