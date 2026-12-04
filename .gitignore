@@ -1,0 +1,7 @@
+# User-specific playlist URLs and local runtime files
+YouTube-Playlists.txt
+YouTube-Playlist-Sync-Logs/
+bin/
+.DS_Store
+*.download
+*.tmp
