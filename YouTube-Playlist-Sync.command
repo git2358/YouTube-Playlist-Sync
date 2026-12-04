@@ -84,6 +84,65 @@ if limit!="all": entries=entries[:int(limit)]
 for i,e in entries: print("%d\t%s"%(e.get("playlist_index") or i,e["id"]))
 PY
 }
+organise_jellyfin() {
+  "$PY" - "$1" "$2" <<'PY'
+import os, re, sys, shutil
+root, series = sys.argv[1], sys.argv[2]
+video_exts = {".mkv", ".mp4", ".webm", ".m4v"}
+patterns = [
+    re.compile(r"\bS(\d{1,2})\s*[._ -]?\s*E(\d{1,3})\b", re.I),
+    re.compile(r"\b(\d{1,2})x(\d{1,3})\b", re.I),
+    re.compile(r"\bSeason\s*(\d{1,2})\s*(?:[,._ -]*Episode|Ep)\s*(\d{1,3})\b", re.I),
+]
+season_only = re.compile(r"\bSeason\s*(\d{1,2})\b", re.I)
+def clean_episode_title(value):
+    value = re.sub(r"\[[^\]]+\]\s*$", "", value)
+    value = re.sub(r"^[\s._-]+|[\s._-]+$", "", value)
+    value = re.sub(r"\s+", " ", value)
+    return value
+for name in list(os.listdir(root)):
+    src = os.path.join(root, name)
+    if not os.path.isfile(src) or os.path.splitext(name)[1].lower() not in video_exts:
+        continue
+    stem, ext = os.path.splitext(name)
+    match_name = re.match(r"^\d+\s+-\s+(.*)$", stem)
+    title = match_name.group(1) if match_name else stem
+    found = None
+    for pattern in patterns:
+        found = pattern.search(title)
+        if found:
+            break
+    season_match = season_only.search(title)
+    if found:
+        season, episode = int(found.group(1)), int(found.group(2))
+        episode_title = clean_episode_title(title[:found.start()] + " " + title[found.end():])
+        season_dir = "Season %02d" % season
+        new_name = "%s S%02dE%02d%s" % (
+            series, season, episode,
+            (" - " + episode_title) if episode_title else ""
+        ) + ext
+    elif season_match:
+        season = int(season_match.group(1))
+        season_dir = "Season %02d" % season
+        new_name = name
+    else:
+        # No reliable season number: retain the current filename and location.
+        continue
+    dest_dir = os.path.join(root, season_dir)
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, new_name)
+    if os.path.exists(dest):
+        print("Jellyfin naming skipped (destination exists): " + dest)
+        continue
+    old_thumb = os.path.join(root, stem + ".jpg")
+    new_stem = os.path.splitext(new_name)[0]
+    new_thumb = os.path.join(dest_dir, new_stem + ".jpg")
+    shutil.move(src, dest)
+    if os.path.isfile(old_thumb) and not os.path.exists(new_thumb):
+        shutil.move(old_thumb, new_thumb)
+    print("Jellyfin episode: " + os.path.relpath(dest, root))
+PY
+}
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
@@ -104,6 +163,7 @@ sync_one() {
       -o "$out/%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s" "$url" >>"$LOG" 2>&1; then
     say "ERROR: download failed; old files retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
   fi
+  organise_jellyfin "$out" "$folder" >>"$LOG" 2>&1 || { say "WARNING: Jellyfin filename organisation had an issue; downloaded files retained."; }
   actual="$(find "$out" -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.m4v' \) | wc -l | tr -d ' ')"
   if [ "$actual" -lt "$count" ]; then
     say "ERROR: expected $count video files, found $actual. Existing folder retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
