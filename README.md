@@ -13,6 +13,8 @@ Designed for macOS Bash 3.2. No Docker or separate server is required.
 - Selection: `top`, `random`, `newest`, or `oldest`; limit: a number or `all`.
 - `add` mode keeps existing files; `replace` stages a new folder before swapping it in.
 - Best available video/audio merged to MKV, with JPG thumbnails.
+- Jellyfin `tvshow.nfo` for each playlist and an episode `.nfo` beside each newly downloaded video, built from YouTube metadata.
+- Copies the first playlist thumbnail to `poster.jpg` when available.
 - Safari cookies are used by default for videos requiring your signed-in browser session.
 - Optional local installation of the official standalone yt-dlp macOS build.
 - Logs beside the script; external MEDIA drive mount check before downloads.
@@ -59,8 +61,8 @@ https://www.youtube.com/playlist?list=PLxxxxxxxx | 10 | top | add | auto
 
 ## Safety and behaviour
 
-- **Add** never intentionally deletes existing videos and uses yt-dlp's no-overwrite behaviour.
-- **Replace** downloads to a staging folder first. If yt-dlp fails or the staged video count is below the selected count, the old folder is kept. The folder swap uses a temporary backup and attempts restoration if installation fails.
+- **Add** never intentionally deletes existing videos and uses yt-dlp's no-overwrite behaviour. It refreshes `tvshow.nfo`, creates episode NFO files for newly downloaded videos, and removes episode NFO files that no longer have a matching video.
+- **Replace** downloads to a staging folder first. If yt-dlp fails or the staged video count is below the selected count, the old folder is kept. The folder swap uses a temporary backup and attempts restoration if installation fails. Because the replacement folder is built from scratch, NFO files for removed/replaced videos are not carried over; fresh NFO files are generated for the new downloads.
 - The script stops if `/Volumes/MEDIA` is not mounted, avoiding accidental downloads to the internal disk.
 - Safari cookies are read locally and are not stored in this repository. Set `YOUTUBE_COOKIES=none` to disable Safari cookie use.
 - Keep your personal `YouTube-Playlists.txt`, cookies, and downloaded media out of Git.
