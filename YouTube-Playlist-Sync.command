@@ -144,24 +144,27 @@ for name in list(os.listdir(root)):
 PY
 }
 download_series_poster() {
-  poster_tmp="$LOGDIR/poster-$1-$(date '+%s')"
-  mkdir -p "$poster_tmp" || return 1
-  # Fetch the thumbnail for playlist item 1 only; do not download its video.
-  if "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items 1 --skip-download \
-      --write-thumbnail --convert-thumbnails jpg --no-warnings \
-      -o "$poster_tmp/playlist-poster.%(ext)s" "$2" >>"$LOG" 2>&1; then
-    poster_source="$(find "$poster_tmp" -type f -iname '*.jpg' -print | head -n 1)"
-    if [ -n "$poster_source" ] && [ -f "$poster_source" ]; then
-      cp -f "$poster_source" "$3/poster.jpg" || { rm -rf "$poster_tmp"; return 1; }
-      say "Series poster saved: $3/poster.jpg"
-      rm -rf "$poster_tmp"
-      return 0
-    fi
-  fi
-  rm -rf "$poster_tmp"
-  say "WARNING: could not retrieve the first playlist video thumbnail for poster.jpg."
-  return 1
+  "$PY" - "$3" <<'PY'
+import glob, os, shutil, sys
+root = sys.argv[1]
+candidates = sorted(
+    p for p in glob.glob(os.path.join(root, "000 - *.jpg"))
+    if os.path.isfile(p) and os.path.basename(p) != "poster.jpg"
+)
+if not candidates:
+    print("WARNING: no first-playlist thumbnail matching '000 - *.jpg' was found.")
+    sys.exit(1)
+source = candidates[0]
+destination = os.path.join(root, "poster.jpg")
+try:
+    shutil.copy2(source, destination)
+except Exception as exc:
+    print("WARNING: could not create poster.jpg: %s" % exc)
+    sys.exit(1)
+print("Series poster copied from %s to poster.jpg" % os.path.basename(source))
+PY
 }
+
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
