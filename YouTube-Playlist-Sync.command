@@ -135,11 +135,15 @@ for name in list(os.listdir(root)):
         print("Jellyfin naming skipped (destination exists): " + dest)
         continue
     old_thumb = os.path.join(root, stem + ".jpg")
+    old_info = os.path.join(root, stem + ".info.json")
     new_stem = os.path.splitext(new_name)[0]
     new_thumb = os.path.join(dest_dir, new_stem + ".jpg")
+    new_info = os.path.join(dest_dir, new_stem + ".info.json")
     shutil.move(src, dest)
     if os.path.isfile(old_thumb) and not os.path.exists(new_thumb):
         shutil.move(old_thumb, new_thumb)
+    if os.path.isfile(old_info) and not os.path.exists(new_info):
+        shutil.move(old_info, new_info)
     print("Jellyfin episode: " + os.path.relpath(dest, root))
 PY
 }
@@ -165,6 +169,96 @@ print("Series poster copied from %s to poster.jpg" % os.path.basename(source))
 PY
 }
 
+write_nfo_files() {
+  "$PY" - "$1" "$2" "$3" <<'PY'
+import json, os, re, sys, xml.etree.ElementTree as ET
+root, playlist_json, series = sys.argv[1:4]
+def add(parent, tag, value):
+    if value is None or value == "":
+        return
+    node = ET.SubElement(parent, tag)
+    node.text = str(value)
+def write_xml(node, path):
+    tree = ET.ElementTree(node)
+    try:
+        ET.indent(tree, space="  ")
+    except AttributeError:
+        pass
+    tree.write(path, encoding="UTF-8", xml_declaration=True)
+try:
+    playlist = json.load(open(playlist_json, encoding="utf-8"))
+except Exception as exc:
+    print("WARNING: could not read playlist metadata for tvshow.nfo: %s" % exc)
+    playlist = {}
+show = ET.Element("tvshow")
+add(show, "title", series)
+add(show, "sorttitle", series)
+add(show, "plot", playlist.get("description") or playlist.get("title") or series)
+add(show, "studio", playlist.get("uploader") or playlist.get("channel"))
+add(show, "genre", "YouTube")
+add(show, "premiered", playlist.get("release_date") or playlist.get("upload_date"))
+if playlist.get("id"):
+    uid = ET.SubElement(show, "uniqueid", {"type": "youtube", "default": "true"})
+    uid.text = str(playlist["id"])
+write_xml(show, os.path.join(root, "tvshow.nfo"))
+video_exts = {".mkv", ".mp4", ".webm", ".m4v"}
+videos = {}
+for base, _, files in os.walk(root):
+    for name in files:
+        if os.path.splitext(name)[1].lower() in video_exts:
+            videos[os.path.splitext(os.path.join(base, name))[0]] = os.path.join(base, name)
+# Remove stale episode NFO files whose corresponding video no longer exists.
+for base, _, files in os.walk(root):
+    for name in files:
+        if name.lower() == "tvshow.nfo" or not name.lower().endswith(".nfo"):
+            continue
+        path = os.path.join(base, name)
+        if os.path.splitext(path)[0] not in videos:
+            try:
+                os.remove(path)
+                print("Removed orphan NFO: " + os.path.relpath(path, root))
+            except OSError as exc:
+                print("WARNING: could not remove orphan NFO %s: %s" % (path, exc))
+# Convert yt-dlp's temporary per-video metadata into Jellyfin episode NFO files.
+for base, _, files in os.walk(root):
+    for name in files:
+        if not name.endswith(".info.json"):
+            continue
+        info_path = os.path.join(base, name)
+        stem = info_path[:-10]
+        video_path = next((stem + ext for ext in video_exts if os.path.isfile(stem + ext)), None)
+        if not video_path:
+            continue
+        try:
+            with open(info_path, encoding="utf-8") as handle:
+                info = json.load(handle)
+            nfo = ET.Element("episodedetails")
+            title = info.get("title") or os.path.basename(stem)
+            add(nfo, "title", title)
+            add(nfo, "originaltitle", title)
+            add(nfo, "showtitle", series)
+            add(nfo, "plot", info.get("description") or info.get("alt_title") or title)
+            date = info.get("upload_date") or info.get("release_date")
+            if date and re.match(r"^\d{8}$", str(date)):
+                date = "%s-%s-%s" % (date[:4], date[4:6], date[6:8])
+            add(nfo, "aired", date)
+            add(nfo, "year", str(date)[:4] if date else None)
+            duration = info.get("duration")
+            if duration is not None:
+                add(nfo, "runtime", max(1, int(round(float(duration) / 60.0))))
+            add(nfo, "season", info.get("season_number"))
+            add(nfo, "episode", info.get("episode_number"))
+            if info.get("id"):
+                uid = ET.SubElement(nfo, "uniqueid", {"type": "youtube", "default": "true"})
+                uid.text = str(info["id"])
+            write_xml(nfo, stem + ".nfo")
+            os.remove(info_path)
+            print("Created episode NFO: " + os.path.relpath(stem + ".nfo", root))
+        except Exception as exc:
+            print("WARNING: could not create NFO for %s: %s" % (video_path, exc))
+PY
+}
+
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
@@ -181,12 +275,13 @@ sync_one() {
   else mkdir -p "$target" || return 1; out="$target"; fi
   cookie_args=(); [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
   if ! "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items "$indexes" -f "bv*+ba/b" --merge-output-format mkv \
-      --write-thumbnail --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
+      --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
       -o "$out/%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s" "$url" >>"$LOG" 2>&1; then
     say "ERROR: download failed; old files retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
   fi
   download_series_poster "$n" "$url" "$out" || say "WARNING: continuing without a new series poster."
   organise_jellyfin "$out" "$folder" >>"$LOG" 2>&1 || { say "WARNING: Jellyfin filename organisation had an issue; downloaded files retained."; }
+  write_nfo_files "$out" "$meta" "$folder" >>"$LOG" 2>&1 || { say "WARNING: NFO generation had an issue; downloaded files retained."; }
   actual="$(find "$out" -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.m4v' \) | wc -l | tr -d ' ')"
   if [ "$actual" -lt "$count" ]; then
     say "ERROR: expected $count video files, found $actual. Existing folder retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
