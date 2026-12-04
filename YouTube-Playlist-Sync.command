@@ -144,7 +144,7 @@ for name in list(os.listdir(root)):
 PY
 }
 download_series_poster() {
-  poster_tmp="$LOGDIR/poster-$1-$"
+  poster_tmp="$LOGDIR/poster-$1-$(date '+%s')"
   mkdir -p "$poster_tmp" || return 1
   # Fetch the thumbnail for playlist item 1 only; do not download its video.
   if "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items 1 --skip-download \
