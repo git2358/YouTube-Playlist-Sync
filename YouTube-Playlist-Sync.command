@@ -143,6 +143,25 @@ for name in list(os.listdir(root)):
     print("Jellyfin episode: " + os.path.relpath(dest, root))
 PY
 }
+download_series_poster() {
+  poster_tmp="$LOGDIR/poster-$1-$"
+  mkdir -p "$poster_tmp" || return 1
+  # Fetch the thumbnail for playlist item 1 only; do not download its video.
+  if "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items 1 --skip-download \
+      --write-thumbnail --convert-thumbnails jpg --no-warnings \
+      -o "$poster_tmp/playlist-poster.%(ext)s" "$2" >>"$LOG" 2>&1; then
+    poster_source="$(find "$poster_tmp" -type f -iname '*.jpg' -print | head -n 1)"
+    if [ -n "$poster_source" ] && [ -f "$poster_source" ]; then
+      cp -f "$poster_source" "$3/poster.jpg" || { rm -rf "$poster_tmp"; return 1; }
+      say "Series poster saved: $3/poster.jpg"
+      rm -rf "$poster_tmp"
+      return 0
+    fi
+  fi
+  rm -rf "$poster_tmp"
+  say "WARNING: could not retrieve the first playlist video\x27s thumbnail for poster.jpg."
+  return 1
+}
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
@@ -163,6 +182,7 @@ sync_one() {
       -o "$out/%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s" "$url" >>"$LOG" 2>&1; then
     say "ERROR: download failed; old files retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
   fi
+  download_series_poster "$n" "$url" "$out" || say "WARNING: continuing without a new series poster."
   organise_jellyfin "$out" "$folder" >>"$LOG" 2>&1 || { say "WARNING: Jellyfin filename organisation had an issue; downloaded files retained."; }
   actual="$(find "$out" -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.m4v' \) | wc -l | tr -d ' ')"
   if [ "$actual" -lt "$count" ]; then
