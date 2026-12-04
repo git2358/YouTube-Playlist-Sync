@@ -1,0 +1,12 @@
+# Copy this file to YouTube-Playlists.txt and add your own playlists.
+# One playlist per line:
+# URL | LIMIT | SELECTION | MODE | FOLDER
+#
+# LIMIT: all or a number such as 10, 15, 25
+# SELECTION: top, random, newest, oldest
+# MODE: add (keep old files) or replace (replace folder after successful download)
+# FOLDER: auto (use YouTube playlist title) or a custom folder name
+#
+# Examples:
+# https://www.youtube.com/playlist?list=PLxxxxxxxx | 10 | top | add | auto
+# https://www.youtube.com/playlist?list=PLyyyyyyyy | 15 | random | replace | Family Music
