@@ -1,2 +1,80 @@
-# YouTube-Playlist-Sync
-YouTube-Playlist-Sync
+# YouTube Playlist Sync
+
+A macOS command-line tool that synchronises selected YouTube playlist videos into a local folder suitable for a Jellyfin library.
+
+**Default destination:** `/Volumes/MEDIA/YouTube`
+
+Designed for macOS Bash 3.2. No Docker or separate server is required.
+
+## Features
+
+- Multiple playlists configured in a plain-text file.
+- Menu to synchronise all playlists or select an individual playlist by its YouTube title.
+- Selection: `top`, `random`, `newest`, or `oldest`; limit: a number or `all`.
+- `add` mode keeps existing files; `replace` stages a new folder before swapping it in.
+- Best available video/audio merged to MKV, with JPG thumbnails.
+- Safari cookies are used by default for videos requiring your signed-in browser session.
+- Optional local installation of the official standalone yt-dlp macOS build.
+- Logs beside the script; external MEDIA drive mount check before downloads.
+
+## Requirements
+
+- macOS and Bash.
+- Python 3.
+- `ffmpeg` (install with `brew install ffmpeg`).
+- `yt-dlp`.
+
+The script prefers `bin/yt-dlp`, then `~/.local/bin/yt-dlp`, then yt-dlp on PATH. Use **Update yt-dlp** in the menu to install the official standalone release locally.
+
+## Setup
+
+1. Download or clone this repository.
+2. Copy `YouTube-Playlists.example.txt` to `YouTube-Playlists.txt`.
+3. Add your playlist URLs and settings.
+4. Run `chmod +x YouTube-Playlist-Sync.command` if needed.
+5. Mount the external drive at `/Volumes/MEDIA`.
+6. Double-click the command file or run it from Terminal.
+
+## Configuration
+
+Each non-comment line has five fields:
+
+```text
+URL | LIMIT | SELECTION | MODE | FOLDER
+```
+
+| Field | Values | Meaning |
+|---|---|---|
+| URL | YouTube playlist URL | Playlist to synchronise |
+| LIMIT | `all` or a number | Maximum number of selected videos |
+| SELECTION | `top`, `random`, `newest`, `oldest` | Selection order |
+| MODE | `add`, `replace` | Keep existing files or replace the folder |
+| FOLDER | `auto` or a name | Playlist title or custom folder |
+
+Example:
+
+```text
+https://www.youtube.com/playlist?list=PLxxxxxxxx | 10 | top | add | auto
+```
+
+## Safety and behaviour
+
+- **Add** never intentionally deletes existing videos and uses yt-dlp's no-overwrite behaviour.
+- **Replace** downloads to a staging folder first. If yt-dlp fails or the staged video count is below the selected count, the old folder is kept. The folder swap uses a temporary backup and attempts restoration if installation fails.
+- The script stops if `/Volumes/MEDIA` is not mounted, avoiding accidental downloads to the internal disk.
+- Safari cookies are read locally and are not stored in this repository. Set `YOUTUBE_COOKIES=none` to disable Safari cookie use.
+- Keep your personal `YouTube-Playlists.txt`, cookies, and downloaded media out of Git.
+
+## Logs
+
+Logs are stored in `YouTube-Playlist-Sync-Logs/` beside the script.
+
+## Limitations in this first version
+
+- YouTube may change its player challenge or access requirements; update yt-dlp when downloads stop working.
+- Newest/oldest selection uses dates returned by YouTube's flat playlist metadata. If no dates are supplied, the script stops rather than pretending the playlist is chronologically sorted. Some entries without dates are placed after dated entries.
+- Replace mode checks yt-dlp's exit status and the staged video count. Per-video ID verification and a full metadata fallback for missing upload dates are planned for a hardening update.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
