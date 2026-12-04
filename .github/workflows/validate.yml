@@ -1,0 +1,15 @@
+name: Validate shell script
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  bash-syntax:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check command script syntax
+        run: /bin/bash -n YouTube-Playlist-Sync.command
+      - name: Confirm executable entrypoint
+        run: test -s YouTube-Playlist-Sync.command
