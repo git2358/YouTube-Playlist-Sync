@@ -13,7 +13,7 @@ LOG="$LOGDIR/Sync-$(date '+%Y%m%d-%H%M%S').log"
 touch "$LOG"
 say() { printf '[%s] %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG"; }
 pause() { echo; read -r -p "Press Return to close..." _; }
-safe_name() { printf '%s' "$1" | "$PY" -c 'import re,sys,unicodedata; s=unicodedata.normalize("NFKC",sys.stdin.read()); s=re.sub(r"[\\\\/:*?\"<>|\\x00-\\x1f]","-",s); s=re.sub(r"\\s+"," ",s).strip(" .-"); print(s[:120] or "YouTube Playlist")'; }
+safe_name() { printf '%s' "$1" | "$PY" -c 'import re,sys,unicodedata; s=unicodedata.normalize("NFKC",sys.stdin.read()); s="".join("-" if c in "/\\:*?\"<>|" or ord(c)<32 else c for c in s); s=re.sub(r"\s+"," ",s).strip(" .-"); print(s[:120] or "YouTube Playlist")'; }
 find_ytdlp() { [ -x "$BINDIR/yt-dlp" ] && { echo "$BINDIR/yt-dlp"; return; }; [ -x "$HOME/.local/bin/yt-dlp" ] && { echo "$HOME/.local/bin/yt-dlp"; return; }; command -v yt-dlp 2>/dev/null; }
 check_deps() {
   [ -n "$PY" ] || { echo "Python 3 is required."; return 1; }
