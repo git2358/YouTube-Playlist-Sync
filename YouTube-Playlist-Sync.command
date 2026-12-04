@@ -81,7 +81,7 @@ if method in ("newest","oldest"):
  entries=known+unknown
 elif method=="random": random.SystemRandom().shuffle(entries)
 if limit!="all": entries=entries[:int(limit)]
-for i,e in entries: print("%d\t%s"%(i,e["id"]))
+for i,e in entries: print("%d\t%s"%(e.get("playlist_index") or i,e["id"]))
 PY
 }
 sync_one() {
