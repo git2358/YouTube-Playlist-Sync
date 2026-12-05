@@ -333,7 +333,7 @@ sync_one() {
       -o "$out/%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s" "$url" >>"$LOG" 2>&1; then
     say "ERROR: download failed; old files retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
   fi
-  transcode_to_480p "$out" >>"$LOG" 2>&1 || { say "ERROR: 480p conversion failed; downloaded originals retained and playlist marked failed."; [ "$mode" = replace ] && rm -rf "$stage"; return 1; }
+  transcode_to_480p "$out" >>"$LOG" 2>&1 || { say "ERROR: 480p conversion failed; playlist marked failed and existing library retained." [ "$mode" = replace ] && rm -rf "$stage"; return 1; }
   download_series_poster "$n" "$url" "$out" || say "WARNING: continuing without a new series poster."
   organise_jellyfin "$out" "$folder" >>"$LOG" 2>&1 || { say "WARNING: Jellyfin filename organisation had an issue; downloaded files retained."; }
   write_nfo_files "$out" "$meta" "$folder" >>"$LOG" 2>&1 || { say "WARNING: NFO generation had an issue; downloaded files retained."; }
