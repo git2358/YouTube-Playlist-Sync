@@ -118,11 +118,16 @@ for info_path in sorted(glob.glob(os.path.join(root, "**", "*.info.json"), recur
             pass
         failed += 1
         continue
+    destination = stem + ".mkv"
     try:
-        os.replace(temp, source)
-        print("Converted: " + os.path.basename(source))
+        if source != destination and os.path.exists(destination):
+            raise OSError("an MKV with the same base name already exists")
+        os.replace(temp, destination)
+        if source != destination:
+            os.remove(source)
+        print("Converted: " + os.path.basename(destination))
     except OSError as exc:
-        print("ERROR: could not replace original video %s: %s" % (source, exc))
+        print("ERROR: could not install converted video for %s: %s" % (source, exc))
         try:
             os.remove(temp)
         except OSError:
