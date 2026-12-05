@@ -12,7 +12,8 @@ Designed for macOS Bash 3.2. No Docker or separate server is required.
 - Menu to synchronise all playlists or select an individual playlist by its YouTube title.
 - Selection: `top`, `random`, `newest`, or `oldest`; limit: a number or `all`.
 - `add` mode keeps existing files; `replace` stages a new folder before swapping it in.
-- Best available video/audio merged to MKV, with JPG thumbnails.
+- Video format selection targets the source resolution closest to 480 lines; the downloaded video is then converted to 480p H.264 in MKV for Wii/CRT playback.
+- Original frame rate is preserved, audio is copied without re-encoding, and JPG thumbnails are retained.
 - Jellyfin `tvshow.nfo` for each playlist and an episode `.nfo` beside each newly downloaded video, built from YouTube metadata.
 - Copies the first playlist thumbnail to `poster.jpg` when available.
 - Safari cookies are used by default for videos requiring your signed-in browser session.
@@ -65,6 +66,7 @@ https://www.youtube.com/playlist?list=PLxxxxxxxx | 10 | top | add | auto
 - **Replace** downloads to a staging folder first. If yt-dlp fails or the staged video count is below the selected count, the old folder is kept. The folder swap uses a temporary backup and attempts restoration if installation fails. Because the replacement folder is built from scratch, NFO files for removed/replaced videos are not carried over; fresh NFO files are generated for the new downloads.
 - The script stops if `/Volumes/MEDIA` is not mounted, avoiding accidental downloads to the internal disk.
 - Safari cookies are read locally and are not stored in this repository. Set `YOUTUBE_COOKIES=none` to disable Safari cookie use.
+- 480p conversion uses H.264 (`libx264`, CRF 19, medium preset, yuv420p). This is a high-quality lossy encode, not mathematically lossless; resizing any source to 480p necessarily discards detail. Audio is stream-copied where possible, and the source frame rate is not deliberately changed.
 - Keep your personal `YouTube-Playlists.txt`, cookies, and downloaded media out of Git.
 
 ## Logs
