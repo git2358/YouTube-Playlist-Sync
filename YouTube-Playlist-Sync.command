@@ -268,20 +268,39 @@ main() {
   if [ "${#URLS[@]}" -eq 0 ]; then echo "No playlists configured. Edit $CONFIG"; open -t "$CONFIG" 2>/dev/null; pause; exit 0; fi
   check_deps || { pause; exit 1; }; check_drive || { pause; exit 1; }
   while true; do
-    load_config; echo; echo "1) Synchronise all playlists"
+    load_config
+    echo
+    echo "============================================================"
+    echo "                    YOUTUBE PLAYLISTS"
+    echo "============================================================"
+    echo "  0) Synchronise ALL playlists"
+    echo
     for ((i=0;i<${#URLS[@]};i++)); do
       pname="${NAMES[$i]}"
-      echo "$((i+2))) $pname [limit: ${LIMITS[$i]} | selection: ${SELECTS[$i]} | mode: ${MODES[$i]} | folder: ${FOLDERS[$i]} | resolution: ${TARGETS[$i]}p]"
+      printf "  %2d) %s\n" "$((i+1))" "$pname"
+      printf "      Limit: %s | Selection: %s | Mode: %s | Folder: %s | Resolution: %sp\n" "${LIMITS[$i]}" "${SELECTS[$i]}" "${MODES[$i]}" "${FOLDERS[$i]}" "${TARGETS[$i]}"
+      echo "------------------------------------------------------------"
     done
-    edit=$((${#URLS[@]}+3)); echo "$edit) Edit playlist configuration"; echo "$((edit+1))) Update yt-dlp"; echo "$((edit+2))) Exit"
-    read -r -p "Choose: " choice
+    echo
+    echo "OTHER OPTIONS"
+    echo "------------------------------------------------------------"
+    echo "  E) Edit playlist configuration"
+    echo "  U) Update yt-dlp"
+    echo "  Q) Quit"
+    echo "============================================================"
+    read -r -p "Choose a playlist number or option letter: " choice
     case "$choice" in
-      1) failures=0; for ((i=0;i<${#URLS[@]};i++)); do sync_one "$i" || failures=$((failures+1)); done; echo "Finished. Failed playlists: $failures";;
-      *) if [ "$choice" -ge 2 ] 2>/dev/null && [ "$choice" -le $((${#URLS[@]}+1)) ] 2>/dev/null; then sync_one "$((choice-2))"
-         elif [ "$choice" -eq "$edit" ] 2>/dev/null; then open -t "$CONFIG"
-         elif [ "$choice" -eq $((edit+1)) ] 2>/dev/null; then update_ytdlp
-         elif [ "$choice" -eq $((edit+2)) ] 2>/dev/null; then break
-         else echo "Invalid choice."; fi;;
+      0) failures=0; for ((i=0;i<${#URLS[@]};i++)); do sync_one "$i" || failures=$((failures+1)); done; echo "Finished. Failed playlists: $failures";;
+      [1-9]|[1-9][0-9]*)
+        if [ "$choice" -ge 1 ] 2>/dev/null && [ "$choice" -le "${#URLS[@]}" ] 2>/dev/null; then
+          sync_one "$((choice-1))"
+        else
+          echo "Invalid playlist number."
+        fi;;
+      [Ee]) open -t "$CONFIG";;
+      [Uu]) update_ytdlp;;
+      [Qq]) break;;
+      *) echo "Invalid choice. Enter a playlist number, 0, E, U or Q.";;
     esac
   done
 }
