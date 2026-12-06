@@ -243,37 +243,43 @@ for base, _, files in os.walk(root):
 PY
 }
 
-video_exists_by_id() {
+build_video_id_index() {
   "$PY" - "$1" "$2" <<'PY'
-import os, sys
-root, video_id = sys.argv[1:3]
+import os, re, sys
+root, output = sys.argv[1:3]
 extensions = {".mkv", ".mp4", ".webm", ".m4v"}
+ids = set()
 for base, _, files in os.walk(root):
     for name in files:
-        if "[" + video_id + "]" in name and os.path.splitext(name)[1].lower() in extensions:
-            sys.exit(0)
-sys.exit(1)
+        if os.path.splitext(name)[1].lower() not in extensions:
+            continue
+        match = re.search(r"\\[([A-Za-z0-9_-]{6,})\\](?=\\.[^.]+$)", name)
+        if match:
+            ids.add(match.group(1))
+with open(output, "w", encoding="utf-8") as handle:
+    for video_id in sorted(ids):
+        handle.write(video_id + "\\n")
 PY
+}
+video_exists_by_id() {
+  grep -F -x -q "$2" "$1"
 }
 verify_selected_ids() {
   "$PY" - "$1" "$2" <<'PY'
-import os, sys
+import os, re, sys
 selected, root = sys.argv[1:3]
 extensions = {".mkv", ".mp4", ".webm", ".m4v"}
-missing = []
 with open(selected, encoding="utf-8") as handle:
-    for line in handle:
-        fields = line.rstrip("\n").split("\t")
-        if len(fields) < 2:
+    required = {line.rstrip("\\n").split("\\t")[1] for line in handle if len(line.rstrip("\\n").split("\\t")) >= 2}
+found = set()
+for base, _, files in os.walk(root):
+    for name in files:
+        if os.path.splitext(name)[1].lower() not in extensions:
             continue
-        video_id = fields[1]
-        found = False
-        for base, _, files in os.walk(root):
-            if any(("[" + video_id + "]") in name and os.path.splitext(name)[1].lower() in extensions for name in files):
-                found = True
-                break
-        if not found:
-            missing.append(video_id)
+        match = re.search(r"\\[([A-Za-z0-9_-]{6,})\\](?=\\.[^.]+$)", name)
+        if match and match.group(1) in required:
+            found.add(match.group(1))
+missing = sorted(required - found)
 for video_id in missing:
     print(video_id)
 sys.exit(1 if missing else 0)
@@ -299,15 +305,25 @@ trap 'cleanup_on_signal TERM' TERM
 
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"; targetres="${TARGETS[$n]}"
+  playlist_start="$(date +%s)"
+  printf '\\n============================================================\\n'
+  printf ' STARTING PLAYLIST %s: %s\\n' "$((n+1))" "${NAMES[$n]}"
+  printf '%s\\n' '============================================================'
   check_deps || return 1
   check_drive || return 1
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
+  phase_start="$(date +%s)"
   say "Reading playlist: $url"
   playlist_json "$url" "$meta" || { say "ERROR: playlist metadata could not be read."; return 1; }
+  phase_end="$(date +%s)"
+  say "Playlist metadata phase: $((phase_end-phase_start)) seconds"
   title="$(title_from_json "$meta")"
   if [ "$folderopt" = auto ]; then folder="$(safe_name "$title")"; else folder="$(safe_name "$folderopt")"; fi
   target="$MEDIA/$folder"; stage="$MEDIA/.${folder}.stage-$$"
+  phase_start="$(date +%s)"
   select_items "$meta" "$limit" "$method" > "$selected" || return 1
+  phase_end="$(date +%s)"
+  say "Selection phase: $((phase_end-phase_start)) seconds"
   count="$(wc -l < "$selected" | tr -d ' ')"; [ "$count" -gt 0 ] || { say "ERROR: no playlist entries found."; return 1; }
   say "$title | $folder | $method $limit | $mode | $count videos"
   if [ "$mode" = replace ]; then
@@ -324,25 +340,33 @@ sync_one() {
     ACTIVE_BACKUP=""
     ACTIVE_TARGET="$target"
   fi
+  id_index="$LOGDIR/existing-ids-$n-$$.txt"
+  build_video_id_index "$out" "$id_index" || { say "ERROR: could not index existing video files."; return 1; }
   cookie_args=()
   [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
   download_failed=0
-  while IFS="$(printf '\t')" read -r rank video_id; do
+  download_start="$(date +%s)"
+  while IFS="$(printf '\\t')" read -r rank video_id; do
     [ -n "$video_id" ] || continue
-    if video_exists_by_id "$out" "$video_id"; then
+    if video_exists_by_id "$id_index" "$video_id"; then
       say "Already present: $video_id"
       continue
     fi
     rank_name="$(printf '%03d' "$rank")"
     video_url="https://www.youtube.com/watch?v=$video_id"
     say "Downloading selected item $rank/$count: $video_id"
-    if ! "$YTDLP" "${cookie_args[@]}" --no-playlist -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
-        --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
+    if ! "$YTDLP" "${cookie_args[@]}" --no-playlist --concurrent-fragments 4 -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \\
+        --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \\
         -o "$out/$rank_name - %(title).180B [%(id)s].%(ext)s" "$video_url" >>"$LOG" 2>&1; then
       say "WARNING: download failed for selected video $video_id."
       download_failed=1
     fi
+    printf '%s\\n' "$video_id" >> "$id_index"
   done < "$selected"
+  download_end="$(date +%s)"
+  say "Download phase: $((download_end-download_start)) seconds"
+  rm -f "$id_index"
+  verify_start="$(date +%s)"
   missing_ids="$(verify_selected_ids "$selected" "$out")"
   verify_status=$?
   if [ "$verify_status" -ne 0 ]; then
@@ -353,11 +377,16 @@ sync_one() {
     if [ "$mode" = replace ]; then rm -rf "$stage"; ACTIVE_STAGE=""; fi
     return 1
   fi
+  verify_end="$(date +%s)"
+  say "Verification phase: $((verify_end-verify_start)) seconds"
   if [ "$download_failed" -ne 0 ]; then
     say "WARNING: yt-dlp reported an error, but every selected video ID is present."
   fi
+  post_start="$(date +%s)"
   download_series_poster "$n" "$url" "$out" || say "WARNING: continuing without a new series poster."
   write_nfo_files "$out" "$meta" "$title" >>"$LOG" 2>&1 || { say "WARNING: NFO generation had an issue; downloaded files retained."; }
+  post_end="$(date +%s)"
+  say "Poster/NFO phase: $((post_end-post_start)) seconds"
   if [ "$mode" = replace ]; then
     backup="$MEDIA/.${folder}.backup-$$"
     rm -rf "$backup"
@@ -380,7 +409,10 @@ sync_one() {
     fi
   fi
   say "Completed: $target"
+  playlist_end="$(date +%s)"
+  say "Playlist total time: $((playlist_end-playlist_start)) seconds"
   ACTIVE_TARGET=""
+  printf '%s\\n' '------------------------------------------------------------'
 }
 update_ytdlp() {
   [ -n "$PY" ] || { echo "Python 3 is required to update yt-dlp."; return 1; }
