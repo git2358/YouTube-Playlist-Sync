@@ -362,8 +362,8 @@ sync_one() {
     backup="$MEDIA/.${folder}.backup-$$"
     rm -rf "$backup"
     if [ -d "$target" ]; then
-      mv "$target" "$backup" || { rm -rf "$stage"; ACTIVE_STAGE=""; return 1; }
       ACTIVE_BACKUP="$backup"
+      mv "$target" "$backup" || { ACTIVE_BACKUP=""; rm -rf "$stage"; ACTIVE_STAGE=""; return 1; }
     fi
     if mv "$stage" "$target"; then
       ACTIVE_STAGE=""
