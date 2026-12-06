@@ -149,11 +149,12 @@ def title_variants(value):
     value = re.sub(r"\b(?:480p|720p|1080p|4k|hd|sd)\b", " ", value, flags=re.I)
     # Remove a leading series name only when it appears as a complete prefix.
     series_clean = clean_episode_title(series)
-    if series_clean:
+    is_treehouse_playlist = "treehouse of horror" in normalise_title(series_clean)
+    if series_clean and not is_treehouse_playlist:
         value = re.sub(r"^\s*" + re.escape(series_clean) + r"\s*[-:|–—]*\s*", "", value, flags=re.I)
-    # Simpsons playlist names commonly include the anthology label, not the
-    # full series title. Keep the episode-specific remainder for comparison.
+    # Preserve Treehouse of Horror and its Roman numeral as the episode title.
     value = re.sub(r"^\s*(?:the\s+)?simpsons\s*[-:|–—]*\s*", "", value, flags=re.I)
+    value = re.sub(r"^\s*pingu\s*[-:|–—]*\s*", "", value, flags=re.I)
     value = re.sub(r"^\s*treehouse\s+of\s+horror\s+(?:episode\s+)?", "treehouse of horror ", value, flags=re.I)
     return normalise_title(value)
 
