@@ -431,7 +431,7 @@ PY
   mv "$tmp" "$BINDIR/yt-dlp" || return 1; YTDLP="$BINDIR/yt-dlp"; say "Installed yt-dlp $("$YTDLP" --version)"
 }
 main() {
-  echo "YouTube Playlist Sync"; load_config
+  echo "YouTube Playlist Sync"
   while true; do
     load_config
     if [ "${#URLS[@]}" -eq 0 ]; then
