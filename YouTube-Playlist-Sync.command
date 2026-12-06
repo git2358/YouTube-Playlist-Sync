@@ -320,8 +320,20 @@ finish_download_worker() {
   wait "$worker_pid"; worker_status=$?
   [ -f "$worker_log" ] && cat "$worker_log" >> "$LOG"
   if [ "$worker_status" -ne 0 ]; then
-    say "WARNING: download failed for selected video $worker_id."
     download_failed=1
+    if [ -f "$worker_log" ] && grep -Eiq 'Video unavailable.*private|This video is private' "$worker_log"; then
+      say "WARNING: video is private and inaccessible: $worker_id."
+    elif [ -f "$worker_log" ] && grep -Eiq 'Video unavailable|has been removed|video has been removed' "$worker_log"; then
+      say "WARNING: video is unavailable or has been removed: $worker_id."
+    elif [ -f "$worker_log" ] && grep -Eiq 'Join this channel|members-only' "$worker_log"; then
+      say "WARNING: video requires a channel membership: $worker_id."
+    elif [ -f "$worker_log" ] && grep -Eiq 'Sign in to confirm your age|age-restricted' "$worker_log"; then
+      say "WARNING: video requires age verification: $worker_id."
+    elif [ -f "$worker_log" ] && grep -Eiq 'not available in your country|geo-restricted' "$worker_log"; then
+      say "WARNING: video is geo-restricted: $worker_id."
+    else
+      say "WARNING: download failed for selected video $worker_id; see the detailed yt-dlp error in this log."
+    fi
   else
     say "Download worker completed: $worker_id"
   fi
@@ -416,11 +428,18 @@ sync_one() {
   missing_ids="$(verify_selected_ids "$selected" "$out")"
   verify_status=$?
   if [ "$verify_status" -ne 0 ]; then
-    say "ERROR: selected videos are missing after download:"
-    printf '%s\n' "$missing_ids" | while IFS= read -r missing_id; do
+    missing_count="$(printf '%s\\n' "$missing_ids" | awk 'NF { n++ } END { print n+0 }')"
+    say "ERROR: $missing_count of $count selected videos could not be found after download:"
+    printf '%s\\n' "$missing_ids" | while IFS= read -r missing_id; do
       [ -n "$missing_id" ] && say "  Missing: $missing_id"
     done
-    if [ "$mode" = replace ]; then rm -rf "$stage"; ACTIVE_STAGE=""; fi
+    if [ "$mode" = replace ]; then
+      rm -rf "$stage"
+      ACTIVE_STAGE=""
+      say "Playlist replacement cancelled; the existing playlist folder has been preserved."
+    else
+      say "Add mode: existing files were retained; any successfully downloaded additions remain."
+    fi
     return 1
   fi
   verify_end="$(date +%s)"
