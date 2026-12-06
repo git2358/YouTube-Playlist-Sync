@@ -12,7 +12,7 @@ Designed for macOS Bash 3.2. No Docker or separate server is required.
 - Menu to synchronise all playlists or select an individual playlist by its configured name.
 - Playlist names can be supplied with a `# NAME:` comment in the configuration file.
 - Selection: `top`, `random`, `newest`, or `oldest`; limit: a positive number or `all`.
-- Selected videos are downloaded individually in selection order and numbered from `001`, so Jellyfin's filename sorting follows the selected order.
+- Selected videos are downloaded individually in selection order and numbered from `001`, so Jellyfin's filename sorting follows the selected order.\n- Existing video IDs are indexed with one directory scan before downloading, rather than recursively rescanning the media folder for every selected video. Final verification checks all selected IDs in one scan.\n- Fragmented DASH/HLS downloads use up to four concurrent fragments (`--concurrent-fragments 4`); this can improve some downloads, but does not affect every YouTube format.\n- NFO maintenance gathers video, metadata, and NFO files in one directory traversal.\n- Playlist runs display a clear separator, and logs record timings for metadata retrieval, selection, downloads, verification, post-processing, and the full playlist.
 - Duplicate YouTube video IDs are removed before applying the selection limit.
 - `add` mode keeps existing files; `replace` stages a new folder before swapping it in.
 - Each playlist can define a target resolution (default 480p): prefers the target, otherwise the closest available resolution above it; only if none exists does it fall back to the highest available resolution below it. No video conversion or re-encoding.
@@ -77,7 +77,7 @@ Older five-field configuration lines remain valid and default to 480p.
 - `top` uses the order supplied by YouTube.
 - `random` shuffles the unique entries before downloading.
 - `newest` and `oldest` sort entries using upload or release dates returned by YouTube's flat playlist metadata. Entries without dates are placed after dated entries. If no entries have dates, the script stops rather than pretending it can sort chronologically.
-- Each selected video is downloaded separately using its YouTube video ID. This preserves the chosen order instead of relying on yt-dlp's playlist-item processing order.
+- Each selected video is downloaded separately using its YouTube video ID. This preserves the chosen order instead of relying on yt-dlp's playlist-item processing order. The script intentionally retains this per-video approach: a single batch invocation can change numbering when `add` mode skips videos already present, unless the output naming and skip logic are redesigned and thoroughly tested.
 - Downloaded filenames are numbered in selected order (for example, `001 - Title [videoID].mkv`). In `add` mode, files already present by video ID are left untouched and are not renumbered.
 
 ## Safety and behaviour
