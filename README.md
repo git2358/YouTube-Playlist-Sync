@@ -12,7 +12,12 @@ Designed for macOS Bash 3.2. No Docker or separate server is required.
 - Menu to synchronise all playlists or select an individual playlist by its configured name.
 - Playlist names can be supplied with a `# NAME:` comment in the configuration file.
 - Selection: `top`, `random`, `newest`, or `oldest`; limit: a positive number or `all`.
-- Selected videos are downloaded individually in the chosen selection order. Filenames contain the YouTube title and stable video ID, with no playlist-position prefix.\n- Existing video IDs are indexed with one directory scan before downloading, rather than recursively rescanning the media folder for every selected video. Final verification checks all selected IDs in one scan.\n- Fragmented DASH/HLS downloads use up to four concurrent fragments (`--concurrent-fragments 4`); this can improve some downloads, but does not affect every YouTube format.\n- NFO maintenance gathers video, metadata, and NFO files in one directory traversal.\n- Playlist runs display a clear separator, and logs record timings for metadata retrieval, selection, downloads, verification, post-processing, and the full playlist.
+- Selected videos are downloaded individually in the chosen selection order. Filenames contain the YouTube title and stable video ID, with no playlist-position prefix.
+- Existing video IDs are indexed with one directory scan before downloading, rather than recursively rescanning the media folder for every selected video. Final verification checks all selected IDs in one scan.
+- Fragmented DASH/HLS downloads use up to four concurrent fragments (`--concurrent-fragments 4`); this can improve some downloads, but does not affect every YouTube format.
+- NFO maintenance gathers video, metadata, and NFO files in one directory traversal.
+- Playlist runs display a clear separator, and logs record timings for metadata retrieval, selection, downloads, verification, post-processing, and the full playlist.
+- Python, yt-dlp, ffmpeg, and the external MEDIA drive are checked once before a sync starts, not once per playlist. **Check requirements** in the menu runs the software checks manually.
 - Duplicate YouTube video IDs are removed before applying the selection limit.
 - `add` mode keeps existing files; `replace` stages a new folder before swapping it in.
 - Each playlist can define a target resolution (default 480p): prefers the target, otherwise the closest available resolution above it; only if none exists does it fall back to the highest available resolution below it. No video conversion or re-encoding.
