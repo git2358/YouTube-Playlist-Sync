@@ -187,30 +187,32 @@ if playlist.get("id"):
 write_xml(show, os.path.join(root, "tvshow.nfo"))
 video_exts = {".mkv", ".mp4", ".webm", ".m4v"}
 videos = {}
+info_files = []
+nfo_files = []
+# One directory traversal collects all files needed for NFO maintenance.
 for base, _, files in os.walk(root):
     for name in files:
         if name.startswith("._"):
             continue
-        if os.path.splitext(name)[1].lower() in video_exts:
-            videos[os.path.splitext(os.path.join(base, name))[0]] = os.path.join(base, name)
-# Remove stale episode NFO files whose corresponding video no longer exists.
-for base, _, files in os.walk(root):
-    for name in files:
-        if name.startswith("._") or name.lower() == "tvshow.nfo" or not name.lower().endswith(".nfo"):
-            continue
         path = os.path.join(base, name)
-        if os.path.splitext(path)[0] not in videos:
-            try:
-                os.remove(path)
-                print("Removed orphan NFO: " + os.path.relpath(path, root))
-            except OSError as exc:
-                print("WARNING: could not remove orphan NFO %s: %s" % (path, exc))
+        lower = name.lower()
+        if os.path.splitext(name)[1].lower() in video_exts:
+            videos[os.path.splitext(path)[0]] = path
+        elif lower.endswith(".info.json"):
+            info_files.append(path)
+        elif lower.endswith(".nfo") and lower != "tvshow.nfo":
+            nfo_files.append(path)
+# Remove stale episode NFO files whose corresponding video no longer exists.
+for path in nfo_files:
+    if os.path.splitext(path)[0] not in videos:
+        try:
+            os.remove(path)
+            print("Removed orphan NFO: " + os.path.relpath(path, root))
+        except OSError as exc:
+            print("WARNING: could not remove orphan NFO %s: %s" % (path, exc))
 # Convert yt-dlp's temporary per-video metadata into Jellyfin episode NFO files.
-for base, _, files in os.walk(root):
-    for name in files:
-        if name.startswith("._") or not name.endswith(".info.json"):
-            continue
-        info_path = os.path.join(base, name)
+for info_path in info_files:
+        name = os.path.basename(info_path)
         stem = info_path[:-10]
         video_path = next((stem + ext for ext in video_exts if os.path.isfile(stem + ext)), None)
         if not video_path:
