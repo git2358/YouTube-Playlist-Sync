@@ -93,24 +93,32 @@ PY
 }
 organise_jellyfin() {
   "$PY" - "$1" "$2" <<'PY'
-import json, os, re, sys, shutil
+import difflib, hashlib, json, os, re, shutil, sys, time
+import unicodedata
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 root, series = sys.argv[1], sys.argv[2]
 video_exts = {".mkv", ".mp4", ".webm", ".m4v"}
 
-# Explicit season/episode markers. Separators are deliberately flexible:
-# S05E05, S5E5, S05:E05, S03-E9, S03_E09, S 3 . E 9,
-# 3x9, Season 3 Episode 9, Season 3 - Ep 9.
+# Stage 1: explicit numbering formats.
 patterns = [
     re.compile(r"\bS\s*(\d{1,2})\s*[:._ -]*\s*E\s*(\d{1,3})\b", re.I),
     re.compile(r"\b(\d{1,2})\s*[x×]\s*(\d{1,3})\b", re.I),
     re.compile(r"\bSeason\s*(\d{1,2})\s*[,._: -]*\s*(?:Episode|Ep\.?)\s*(\d{1,3})\b", re.I),
 ]
-
 season_only_patterns = [
     re.compile(r"\bSeason\s*(\d{1,2})\b", re.I),
     re.compile(r"\bS\s*(\d{1,2})\b(?!\s*[:._ -]*\s*E\s*\d)", re.I),
 ]
+
+CACHE_DIR = os.path.join(
+    os.path.expanduser("~"), "Library", "Caches",
+    "YouTube-Playlist-Sync", "episodes"
+)
+CACHE_MAX_AGE = 30 * 24 * 60 * 60
+MATCH_THRESHOLD = 0.88
+MATCH_MARGIN = 0.08
 
 def as_positive_int(value):
     try:
@@ -122,11 +130,195 @@ def as_positive_int(value):
 def clean_episode_title(value):
     value = re.sub(r"\[[^\]]+\]\s*$", "", value)
     value = re.sub(r"^[\s._-]+|[\s._-]+$", "", value)
-    value = re.sub(r"\s+", " ", value)
-    return value
+    return re.sub(r"\s+", " ", value).strip()
+
+def normalise_title(value):
+    value = unicodedata.normalize("NFKD", str(value or "").casefold())
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    value = value.replace("&", " and ")
+    value = value.replace("æ", "ae").replace("œ", "oe").replace("ß", "ss")
+    value = re.sub(r"['’]", "", value)
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+def title_variants(value):
+    """Remove known series labels and technical suffixes before comparison."""
+    value = clean_episode_title(value)
+    value = re.sub(r"\[[^\]]*\]|\([^)]*(?:720p|1080p|480p|official|remaster)[^)]*\)", " ", value, flags=re.I)
+    value = re.sub(r"\b(?:official\s+)?(?:full\s+)?episode\b", " ", value, flags=re.I)
+    value = re.sub(r"\b(?:480p|720p|1080p|4k|hd|sd)\b", " ", value, flags=re.I)
+    # Remove a leading series name only when it appears as a complete prefix.
+    series_clean = clean_episode_title(series)
+    if series_clean:
+        value = re.sub(r"^\s*" + re.escape(series_clean) + r"\s*[-:|–—]*\s*", "", value, flags=re.I)
+    # Simpsons playlist names commonly include the anthology label, not the
+    # full series title. Keep the episode-specific remainder for comparison.
+    value = re.sub(r"^\s*(?:the\s+)?simpsons\s*[-:|–—]*\s*", "", value, flags=re.I)
+    value = re.sub(r"^\s*treehouse\s+of\s+horror\s+(?:episode\s+)?", "treehouse of horror ", value, flags=re.I)
+    return normalise_title(value)
+
+def similarity(a, b):
+    a, b = normalise_title(a), normalise_title(b)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    seq = difflib.SequenceMatcher(None, a, b).ratio()
+    wa, wb = set(a.split()), set(b.split())
+    overlap = len(wa & wb) / float(max(len(wa), len(wb)) or 1)
+    # Both character order and meaningful word overlap must contribute.
+    return max(seq, overlap * 0.96)
+
+def api_json(url):
+    request = Request(url, headers={"User-Agent": "YouTube-Playlist-Sync/1.0"})
+    with urlopen(request, timeout=15) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+def series_queries(series_name):
+    queries = [series_name]
+    normal = normalise_title(series_name)
+    if "simpsons" in normal:
+        queries.append("The Simpsons")
+    if "pingu" in normal:
+        queries.append("Pingu")
+    if "super mario" in normal:
+        queries.append("The Super Mario Bros. Super Show!")
+    result = []
+    seen = set()
+    for query in queries:
+        key = normalise_title(query)
+        if key and key not in seen:
+            seen.add(key)
+            result.append(query)
+    return result
+
+def cache_path(key):
+    digest = hashlib.sha1(normalise_title(key).encode("utf-8")).hexdigest()
+    return os.path.join(CACHE_DIR, digest + ".json")
+
+def read_cache(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if time.time() - float(data.get("cached_at", 0)) <= CACHE_MAX_AGE:
+            return data
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+def write_cache(path, data):
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False)
+        os.replace(temporary, path)
+    except OSError as exc:
+        print("Episode cache warning: " + str(exc))
+
+def load_episode_database():
+    """
+    Stage 2: use TVMaze's public, no-key API to obtain a show's episode list.
+    Search is cached by playlist/series name; the episode list is cached with
+    it for 30 days. Network/API errors simply leave the video unmatched.
+    """
+    path = cache_path(series)
+    cached = read_cache(path)
+    if cached and isinstance(cached.get("episodes"), list):
+        print("Episode database: cache hit for " + str(cached.get("show_name") or series))
+        return cached["episodes"]
+
+    for query in series_queries(series):
+        try:
+            results = api_json("https://api.tvmaze.com/search/shows?" + urlencode({"q": query}))
+        except Exception as exc:
+            print("Episode database unavailable (TVMaze): " + str(exc))
+            return []
+
+        if not isinstance(results, list):
+            continue
+
+        candidates = []
+        for item in results:
+            show = item.get("show") or {}
+            name = show.get("name") or ""
+            score = similarity(series, name)
+            # Allow the known aliases above, but reject weak or ambiguous
+            # search results rather than selecting the first returned show.
+            query_score = similarity(query, name)
+            candidates.append((max(score, query_score), show))
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        if not candidates or candidates[0][0] < 0.78:
+            continue
+        if len(candidates) > 1 and candidates[0][0] - candidates[1][0] < 0.04:
+            best_name = normalise_title(candidates[0][1].get("name"))
+            next_name = normalise_title(candidates[1][1].get("name"))
+            if best_name != next_name:
+                print("Episode database: ambiguous TVMaze show search for " + series)
+                return []
+
+        show = candidates[0][1]
+        show_id = show.get("id")
+        if not show_id:
+            continue
+        try:
+            episodes = api_json("https://api.tvmaze.com/shows/%s/episodes" % int(show_id))
+        except Exception as exc:
+            print("Episode database episode-list request failed: " + str(exc))
+            return []
+        if not isinstance(episodes, list) or not episodes:
+            continue
+
+        # Retain only episodes with usable title and numbering.
+        usable = []
+        for episode in episodes:
+            season = as_positive_int(episode.get("season"))
+            number = as_positive_int(episode.get("number"))
+            title = (episode.get("name") or "").strip()
+            if season is not None and number is not None and title:
+                usable.append({
+                    "season": season,
+                    "episode": number,
+                    "title": title,
+                })
+        if usable:
+            write_cache(path, {
+                "cached_at": time.time(),
+                "show_id": show_id,
+                "show_name": show.get("name"),
+                "episodes": usable,
+            })
+            print("Episode database loaded: %s (%d episodes)" % (show.get("name"), len(usable)))
+            return usable
+    print("Episode database: no confident TVMaze series match for " + series)
+    return []
+
+def match_episode_title(filename_title, episodes):
+    query = title_variants(filename_title)
+    if not query or not episodes:
+        return None
+
+    scored = []
+    for episode in episodes:
+        candidate = title_variants(episode.get("title"))
+        score = similarity(query, candidate)
+        scored.append((score, episode))
+    scored.sort(key=lambda item: item[0], reverse=True)
+
+    best_score, best = scored[0]
+    second_score = scored[1][0] if len(scored) > 1 else 0.0
+    if best_score < MATCH_THRESHOLD:
+        return None
+    if best_score - second_score < MATCH_MARGIN:
+        # Identical episode titles can occur in different seasons. Never
+        # guess which one is intended from title similarity alone.
+        print("Episode title match ambiguous: %s (%.3f / %.3f)" %
+              (filename_title, best_score, second_score))
+        return None
+    return best, best_score
 
 def move_sidecars(source_stem, destination_stem):
-    # Move common yt-dlp sidecars alongside the renamed video.
     for suffix in (".jpg", ".jpeg", ".png", ".webp", ".info.json", ".nfo"):
         old = source_stem + suffix
         new = destination_stem + suffix
@@ -134,32 +326,28 @@ def move_sidecars(source_stem, destination_stem):
             shutil.move(old, new)
 
 def mario_three_digit_match(title, series_name):
-    """
-    Super Mario Brothers Super Show uses title-internal codes such as 101,
-    108 and 143. Interpret these as S01E01, S01E08 and S01E43 only when
-    the title begins with the complete series name. The leading playlist
-    index has already been removed and is never used as episode evidence.
-    """
     words = [re.escape(part) for part in re.split(r"\s+", series_name.strip()) if part]
     if not words:
         return None
     prefix = r"\s+".join(words)
     match = re.match(
         r"^\s*" + prefix + r"\s+(\d{3})(?:\s*[-:._]\s*|\s+)(.*)$",
-        title,
-        re.I,
+        title, re.I,
     )
     if not match:
         return None
     code = match.group(1)
-    season = int(code[0])
-    episode = int(code[1:])
+    season, episode = int(code[0]), int(code[1:])
     if season < 1 or episode < 1:
         return None
     return season, episode, clean_episode_title(match.group(2))
 
-# Process files in the playlist folder and any existing subfolders, but do
-# not re-process files already organised into Jellyfin Season directories.
+# Load the external episode list once per organiser run, not once per video.
+episode_database = None
+database_attempted = False
+
+# Process playlist folder and subfolders; already organised Season folders
+# are excluded so a second run cannot reclassify or rename them.
 for base, dirs, files in os.walk(root):
     dirs[:] = [d for d in dirs if not re.match(r"^Season\s+\d+$", d, re.I)]
     for name in list(files):
@@ -168,9 +356,6 @@ for base, dirs, files in os.walk(root):
 
         src = os.path.join(base, name)
         stem, ext = os.path.splitext(name)
-
-        # Strip only the downloader's leading playlist index ("012 - ").
-        # It is never treated as a season or episode number.
         indexed = re.match(r"^\d+\s+-\s+(.*)$", stem)
         title = indexed.group(1) if indexed else stem
 
@@ -185,22 +370,12 @@ for base, dirs, files in os.walk(root):
 
         metadata_season = as_positive_int(info.get("season_number"))
         metadata_episode = as_positive_int(info.get("episode_number"))
-
-        filename_match = None
-        for pattern in patterns:
-            filename_match = pattern.search(title)
-            if filename_match:
-                break
-
-        season_match = None
-        for pattern in season_only_patterns:
-            season_match = pattern.search(title)
-            if season_match:
-                break
-
+        filename_match = next((p.search(title) for p in patterns if p.search(title)), None)
+        season_match = next((p.search(title) for p in season_only_patterns if p.search(title)), None)
         detected = None
+        match_source = None
 
-        # 1. yt-dlp's explicit season + episode metadata is strongest.
+        # Priority 1: explicit yt-dlp season + episode metadata.
         if metadata_season is not None and metadata_episode is not None:
             episode_title = clean_episode_title(title)
             if filename_match:
@@ -208,8 +383,9 @@ for base, dirs, files in os.walk(root):
                     title[:filename_match.start()] + " " + title[filename_match.end():]
                 )
             detected = (metadata_season, metadata_episode, episode_title)
+            match_source = "yt-dlp metadata"
 
-        # 2. Explicit season/episode markers in the filename.
+        # Priority 2: explicit filename season/episode markers.
         elif filename_match:
             detected = (
                 int(filename_match.group(1)),
@@ -218,26 +394,39 @@ for base, dirs, files in os.walk(root):
                     title[:filename_match.start()] + " " + title[filename_match.end():]
                 ),
             )
+            match_source = "explicit filename numbering"
 
-        # 3. Series-specific three-digit numbering convention.
-        # Keep this narrowly scoped; arbitrary 3-digit numbers in titles,
-        # years, playlist indexes and Treehouse of Horror numerals are ignored.
+        # Priority 3: narrowly scoped Super Mario three-digit code.
         elif re.search(r"super\s+mario\s+brothers\s+super\s+show", series, re.I):
             detected = mario_three_digit_match(title, series)
+            if detected:
+                match_source = "Super Mario three-digit code"
+
+        # Priority 4: title lookup against the cached TVMaze episode list.
+        # This is attempted only when stronger local evidence is absent.
+        if not detected:
+            if not database_attempted:
+                episode_database = load_episode_database()
+                database_attempted = True
+            if episode_database:
+                result = match_episode_title(title, episode_database)
+                if result:
+                    episode, confidence = result
+                    detected = (
+                        episode["season"],
+                        episode["episode"],
+                        clean_episode_title(episode["title"]),
+                    )
+                    match_source = "episode title database (%.3f)" % confidence
 
         if detected:
             season, episode, episode_title = detected
             if season < 1 or episode < 1:
                 continue
-
-            season_dir = "Season %02d" % season
-            dest_dir = os.path.join(root, season_dir)
+            dest_dir = os.path.join(root, "Season %02d" % season)
             os.makedirs(dest_dir, exist_ok=True)
-
             new_name = "%s S%02dE%02d%s%s" % (
-                series,
-                season,
-                episode,
+                series, season, episode,
                 (" - " + episode_title) if episode_title else "",
                 ext,
             )
@@ -247,14 +436,13 @@ for base, dirs, files in os.walk(root):
             if os.path.exists(dest):
                 print("Jellyfin naming skipped (destination exists): " + dest)
                 continue
-
             shutil.move(src, dest)
             move_sidecars(os.path.join(base, stem), os.path.splitext(dest)[0])
-            print("Jellyfin episode: " + os.path.relpath(dest, root))
+            print("Jellyfin episode (%s): %s" %
+                  (match_source, os.path.relpath(dest, root)))
             continue
 
-        # 4. Season-only information: file can be grouped into a season
-        # directory, but no episode number is invented.
+        # Season-only metadata remains useful even without an episode number.
         if metadata_season is not None or season_match:
             season = metadata_season if metadata_season is not None else int(season_match.group(1))
             dest_dir = os.path.join(root, "Season %02d" % season)
@@ -270,7 +458,7 @@ for base, dirs, files in os.walk(root):
             print("Jellyfin season folder: " + os.path.relpath(dest, root))
             continue
 
-        # No reliable local evidence: leave the filename and location alone.
+        print("Jellyfin episode unmatched (left unchanged): " + name)
 PY
 }
 download_series_poster() {
