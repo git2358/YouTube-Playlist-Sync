@@ -12,9 +12,9 @@ Designed for macOS Bash 3.2. No Docker or separate server is required.
 - Menu to synchronise all playlists or select an individual playlist by its configured name.
 - Playlist names can be supplied with a `# NAME:` comment in the configuration file.
 - Selection: `top`, `random`, `newest`, or `oldest`; limit: a positive number or `all`.
-- Selected videos are downloaded individually in the chosen selection order. Filenames contain the YouTube title and stable video ID, with no playlist-position prefix.
+- Selected videos are started individually in the chosen selection order, with up to two videos downloading simultaneously. Filenames contain the YouTube title and stable video ID, with no playlist-position prefix.
 - Existing video IDs are indexed with one directory scan before downloading, rather than recursively rescanning the media folder for every selected video. Final verification checks all selected IDs in one scan.
-- Fragmented DASH/HLS downloads use up to four concurrent fragments (`--concurrent-fragments 4`); this can improve some downloads, but does not affect every YouTube format.
+- Up to two videos download simultaneously, with up to four concurrent fragments per video (`--concurrent-fragments 4`). This can improve overall throughput when bandwidth allows, but does not affect every YouTube format.
 - NFO maintenance gathers video, metadata, and NFO files in one directory traversal.
 - Playlist runs display a clear separator, and logs record timings for metadata retrieval, selection, downloads, verification, post-processing, and the full playlist.
 - Python, yt-dlp, and ffmpeg are checked only when you choose **C) Check requirements** from the menu. Starting a playlist does not run a preliminary dependency check; if a required tool is missing or fails, the script reports the problem and suggests the manual check. The external MEDIA drive mount is still safety-checked before the script writes to the destination.
@@ -82,7 +82,7 @@ Older five-field configuration lines remain valid and default to 480p.
 - `top` uses the order supplied by YouTube.
 - `random` shuffles the unique entries before downloading.
 - `newest` and `oldest` sort entries using upload or release dates returned by YouTube's flat playlist metadata. Entries without dates are placed after dated entries. If no entries have dates, the script stops rather than pretending it can sort chronologically.
-- Each selected video is downloaded separately using its YouTube video ID. This preserves the chosen order instead of relying on yt-dlp's playlist-item processing order. The script intentionally retains this per-video approach: a single batch invocation can change numbering when `add` mode skips videos already present, unless the output naming and skip logic are redesigned and thoroughly tested.
+- Each selected video is downloaded separately using its YouTube video ID. Download jobs start in the chosen selection order, with a maximum of two active at once; completion order may differ. This preserves deterministic selection and skip behaviour without relying on yt-dlp's playlist-item processing order.
 - Downloaded filenames use `Title [videoID].mkv` with no playlist-position prefix. Playlist ordering affects download order only; it does not affect filenames.
 
 ## Safety and behaviour
