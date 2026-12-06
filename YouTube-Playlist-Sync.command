@@ -259,8 +259,13 @@ main() {
     load_config; echo; echo "1) Synchronise all playlists"
     for ((i=0;i<${#URLS[@]};i++)); do
       meta="$LOGDIR/playlist-$i.json"
-      [ -f "$meta" ] || playlist_json "${URLS[$i]}" "$meta" >/dev/null 2>&1
-      pname="$(title_from_json "$meta")"
+      if [ -f "$meta" ]; then
+        pname="$(title_from_json "$meta")"
+      elif [ "${FOLDERS[$i]}" != auto ]; then
+        pname="${FOLDERS[$i]}"
+      else
+        pname="Playlist $((i+1))"
+      fi
       echo "$((i+2))) $pname [${SELECTS[$i]} ${LIMITS[$i]} | ${MODES[$i]}]"
     done
     edit=$((${#URLS[@]}+3)); echo "$edit) Edit playlist configuration"; echo "$((edit+1))) Update yt-dlp"; echo "$((edit+2))) Exit"
