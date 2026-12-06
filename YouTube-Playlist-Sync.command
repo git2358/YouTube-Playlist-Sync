@@ -40,9 +40,19 @@ EOF
 }
 load_config() {
   [ -f "$CONFIG" ] || make_config
-  URLS=(); LIMITS=(); SELECTS=(); MODES=(); FOLDERS=(); TARGETS=()
+  URLS=(); LIMITS=(); SELECTS=(); MODES=(); FOLDERS=(); TARGETS=(); NAMES=()
+  pending_name=""
   while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in ''|'#'*) continue;; esac
+    case "$line" in
+      '') continue;;
+      '#'*)
+        comment="$(printf '%s' "${line#\#}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        case "$comment" in
+          ""|"One playlist per line:"*|"URL |"*|"LIMIT:"*|"MODE:"*|"TARGET_RESOLUTION:"*|"Example:"*) ;;
+          *) pending_name="$comment" ;;
+        esac
+        continue;;
+    esac
     oldifs="$IFS"; IFS='|'; set -- $line; IFS="$oldifs"
     u="$(printf '%s' "${1:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
     l="$(printf '%s' "${2:-all}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
@@ -61,6 +71,8 @@ load_config() {
     fi
     [ -n "$f" ] || f=auto
     URLS[${#URLS[@]}]="$u"; LIMITS[${#LIMITS[@]}]="$l"; SELECTS[${#SELECTS[@]}]="$s"; MODES[${#MODES[@]}]="$m"; FOLDERS[${#FOLDERS[@]}]="$f"; TARGETS[${#TARGETS[@]}]="$r"
+    NAMES[${#NAMES[@]}]="${pending_name:-Playlist ${#URLS[@]}}"
+    pending_name=""
   done < "$CONFIG"
 }
 playlist_json() { "$YTDLP" --flat-playlist --dump-single-json --skip-download "$1" > "$2" 2>>"$LOG"; }
@@ -258,15 +270,8 @@ main() {
   while true; do
     load_config; echo; echo "1) Synchronise all playlists"
     for ((i=0;i<${#URLS[@]};i++)); do
-      meta="$LOGDIR/playlist-$i.json"
-      if [ -f "$meta" ]; then
-        pname="$(title_from_json "$meta")"
-      elif [ "${FOLDERS[$i]}" != auto ]; then
-        pname="${FOLDERS[$i]}"
-      else
-        pname="Playlist $((i+1))"
-      fi
-      echo "$((i+2))) $pname [${SELECTS[$i]} ${LIMITS[$i]} | ${MODES[$i]}]"
+      pname="${NAMES[$i]}"
+      echo "$((i+2))) $pname [limit: ${LIMITS[$i]} | selection: ${SELECTS[$i]} | mode: ${MODES[$i]} | folder: ${FOLDERS[$i]} | resolution: ${TARGETS[$i]}p]"
     done
     edit=$((${#URLS[@]}+3)); echo "$edit) Edit playlist configuration"; echo "$((edit+1))) Update yt-dlp"; echo "$((edit+2))) Exit"
     read -r -p "Choose: " choice
