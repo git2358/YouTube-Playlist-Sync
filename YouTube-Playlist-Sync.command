@@ -346,7 +346,7 @@ def match_episode_title(filename_title, episodes):
     if "treehouse of horror" in normalise_title(series):
         marker = re.search(
             r"\btreehouse\s+of\s+horror\s+(?:episode\s+)?"
-            r"(M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})|\d{1,2})\b",
+            r"(?:(?=[MDCLXVI])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})|\d{1,2})\b",
             unicodedata.normalize("NFKC", filename_title), re.I,
         )
         if marker:
