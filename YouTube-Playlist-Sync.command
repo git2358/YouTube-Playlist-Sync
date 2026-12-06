@@ -87,7 +87,13 @@ EOF
     pending_name=""
   done < "$CONFIG"
 }
-playlist_json() { "$YTDLP" --flat-playlist --dump-single-json --skip-download "$1" > "$2" 2>>"$LOG"; }
+playlist_json() {
+  if [ -z "$YTDLP" ] || [ ! -x "$YTDLP" ]; then
+    say "ERROR: yt-dlp is unavailable. Choose C) Check requirements for details, or U) Update yt-dlp."
+    return 1
+  fi
+  "$YTDLP" --flat-playlist --dump-single-json --skip-download "$1" > "$2" 2>>"$LOG"
+}
 title_from_json() {
   "$PY" - "$1" <<'PY'
 import json,sys
@@ -326,6 +332,8 @@ sync_one() {
   say "Selection phase: $((phase_end-phase_start)) seconds"
   count="$(wc -l < "$selected" | tr -d ' ')"; [ "$count" -gt 0 ] || { say "ERROR: no playlist entries found."; return 1; }
   say "$title | $folder | $method $limit | $mode | $count videos"
+  # Keep this safety guard immediately before accessing the external media destination.
+  check_drive || { say "Check the MEDIA drive mount, then try again."; return 1; }
   if [ "$mode" = replace ]; then
     rm -rf "$stage"
     mkdir -p "$stage" || return 1
@@ -463,19 +471,18 @@ main() {
       0)
         if [ "${#URLS[@]}" -eq 0 ]; then
           echo "No playlists configured."
-        elif check_deps && check_drive; then
+        else
           failures=0
           for ((i=0;i<${#URLS[@]};i++)); do sync_one "$i" || failures=$((failures+1)); done
           echo "Finished. Failed playlists: $failures"
-        else
-          echo "Pre-flight checks failed. No playlists were started."
+          if [ "$failures" -gt 0 ]; then
+            echo "If a failure appears related to missing or outdated tools, choose C) Check requirements."
+          fi
         fi;;
       [1-9]|[1-9][0-9]*)
         if [ "$choice" -ge 1 ] 2>/dev/null && [ "$choice" -le "${#URLS[@]}" ] 2>/dev/null; then
-          if check_deps && check_drive; then
-            sync_one "$((choice-1))"
-          else
-            echo "Pre-flight checks failed. Playlist was not started."
+          if ! sync_one "$((choice-1))"; then
+            echo "If this looks like a missing or outdated dependency, choose C) Check requirements."
           fi
         else
           echo "Invalid playlist number."
