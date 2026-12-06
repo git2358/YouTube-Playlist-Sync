@@ -274,7 +274,7 @@ sync_one() {
   if [ "$mode" = replace ]; then rm -rf "$stage"; mkdir -p "$stage" || return 1; out="$stage"
   else mkdir -p "$target" || return 1; out="$target"; fi
   cookie_args=(); [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
-  if ! "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items "$indexes" -f "bv*[height>=480]+ba/b[height>=480]" -S "+height,fps,+vcodec:h264" --merge-output-format mkv \
+  if ! "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items "$indexes" -f "bv*[height>=480]+ba/b[height>=480]/bv*+ba/b" -S "height:480,fps,+vcodec:h264" --merge-output-format mkv \
       --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
       -o "$out/%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s" "$url" >>"$LOG" 2>&1; then
     say "ERROR: download failed; old files retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
