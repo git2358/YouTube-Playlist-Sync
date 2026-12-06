@@ -311,8 +311,6 @@ sync_one() {
   printf '\n============================================================\n'
   printf ' STARTING PLAYLIST %s: %s\n' "$((n+1))" "${NAMES[$n]}"
   printf '%s\n' '============================================================'
-  check_deps || return 1
-  check_drive || return 1
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
   phase_start="$(date +%s)"
   say "Reading playlist: $url"
@@ -455,6 +453,7 @@ main() {
     echo
     echo "OTHER OPTIONS"
     echo "------------------------------------------------------------"
+    echo "  C) Check requirements (Python, yt-dlp, ffmpeg)"
     echo "  E) Edit playlist configuration"
     echo "  U) Update yt-dlp"
     echo "  Q) Quit"
@@ -464,17 +463,24 @@ main() {
       0)
         if [ "${#URLS[@]}" -eq 0 ]; then
           echo "No playlists configured."
-        else
+        elif check_deps && check_drive; then
           failures=0
           for ((i=0;i<${#URLS[@]};i++)); do sync_one "$i" || failures=$((failures+1)); done
           echo "Finished. Failed playlists: $failures"
+        else
+          echo "Pre-flight checks failed. No playlists were started."
         fi;;
       [1-9]|[1-9][0-9]*)
         if [ "$choice" -ge 1 ] 2>/dev/null && [ "$choice" -le "${#URLS[@]}" ] 2>/dev/null; then
-          sync_one "$((choice-1))"
+          if check_deps && check_drive; then
+            sync_one "$((choice-1))"
+          else
+            echo "Pre-flight checks failed. Playlist was not started."
+          fi
         else
           echo "Invalid playlist number."
         fi;;
+      [Cc]) check_deps || echo "Requirements check failed.";;
       [Ee]) open -t "$CONFIG";;
       [Uu]) update_ytdlp;;
       [Qq]) break;;
