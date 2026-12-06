@@ -95,6 +95,7 @@ organise_jellyfin() {
   "$PY" - "$1" "$2" <<'PY'
 import difflib, hashlib, json, os, re, shutil, sys, time
 import unicodedata
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
