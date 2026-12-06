@@ -255,12 +255,12 @@ for base, _, files in os.walk(root):
     for name in files:
         if os.path.splitext(name)[1].lower() not in extensions:
             continue
-        match = re.search(r"\\[([A-Za-z0-9_-]{6,})\\](?=\\.[^.]+$)", name)
+        match = re.search(r"\[([A-Za-z0-9_-]{6,})\](?=\.[^.]+$)", name)
         if match:
             ids.add(match.group(1))
 with open(output, "w", encoding="utf-8") as handle:
     for video_id in sorted(ids):
-        handle.write(video_id + "\\n")
+        handle.write(video_id + "\n")
 PY
 }
 video_exists_by_id() {
@@ -272,13 +272,13 @@ import os, re, sys
 selected, root = sys.argv[1:3]
 extensions = {".mkv", ".mp4", ".webm", ".m4v"}
 with open(selected, encoding="utf-8") as handle:
-    required = {line.rstrip("\\n").split("\\t")[1] for line in handle if len(line.rstrip("\\n").split("\\t")) >= 2}
+    required = {line.rstrip("\n").split("\t")[1] for line in handle if len(line.rstrip("\n").split("\t")) >= 2}
 found = set()
 for base, _, files in os.walk(root):
     for name in files:
         if os.path.splitext(name)[1].lower() not in extensions:
             continue
-        match = re.search(r"\\[([A-Za-z0-9_-]{6,})\\](?=\\.[^.]+$)", name)
+        match = re.search(r"\[([A-Za-z0-9_-]{6,})\](?=\.[^.]+$)", name)
         if match and match.group(1) in required:
             found.add(match.group(1))
 missing = sorted(required - found)
@@ -308,7 +308,7 @@ trap 'cleanup_on_signal TERM' TERM
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"; targetres="${TARGETS[$n]}"
   playlist_start="$(date +%s)"
-  printf '\\n============================================================\\n'
+  printf '\n============================================================\\n'
   printf ' STARTING PLAYLIST %s: %s\\n' "$((n+1))" "${NAMES[$n]}"
   printf '%s\\n' '============================================================'
   check_deps || return 1
@@ -348,7 +348,7 @@ sync_one() {
   [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
   download_failed=0
   download_start="$(date +%s)"
-  while IFS="$(printf '\\t')" read -r rank video_id; do
+  while IFS="$(printf '\t')" read -r rank video_id; do
     [ -n "$video_id" ] || continue
     if video_exists_by_id "$id_index" "$video_id"; then
       say "Already present: $video_id"
