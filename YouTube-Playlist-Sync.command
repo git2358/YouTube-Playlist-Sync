@@ -142,8 +142,13 @@ def normalise_title(value):
     return re.sub(r"\s+", " ", value).strip()
 
 def title_variants(value):
-    """Remove known series labels and technical suffixes before comparison."""
+    """Remove YouTube branding and technical suffixes before comparison."""
     value = clean_episode_title(value)
+    # YouTube titles often append channel branding after a full-width or
+    # ordinary vertical separator (for example: "｜ Pingu - Official Channel").
+    value = re.split(r"\s*[｜|]\s*", value, maxsplit=1)[0]
+    value = re.sub(r"\s+-\s+(?:pingu\s*[-:]\s*)?official\s+channel\b.*$", "", value, flags=re.I)
+    value = re.sub(r"\s+-\s+cartoons?\s+for\s+kids\b.*$", "", value, flags=re.I)
     value = re.sub(r"\[[^\]]*\]|\([^)]*(?:720p|1080p|480p|official|remaster)[^)]*\)", " ", value, flags=re.I)
     value = re.sub(r"\b(?:official\s+)?(?:full\s+)?episode\b", " ", value, flags=re.I)
     value = re.sub(r"\b(?:480p|720p|1080p|4k|hd|sd)\b", " ", value, flags=re.I)
@@ -300,6 +305,29 @@ def match_episode_title(filename_title, episodes):
     if not query or not episodes:
         return None
 
+    # Simpsons Treehouse videos frequently use the anthology instalment
+    # (Roman numeral) in parentheses after the segment title. Match that
+    # explicit instalment against the actual Treehouse episode title.
+    if "treehouse of horror" in normalise_title(series):
+        roman = re.search(
+            r"\btreehouse\s+of\s+horror\s+(I{1,3}|IV|V|VI{0,3}|IX|X{1,3}|XL|L)\b",
+            filename_title, re.I,
+        )
+        if roman:
+            target = normalise_title("Treehouse of Horror " + roman.group(1))
+            exact = [
+                episode for episode in episodes
+                if normalise_title(episode.get("title")) == target
+            ]
+            if len(exact) == 1:
+                print("Treehouse anthology marker: %s -> %s S%02dE%02d" % (
+                    roman.group(1), exact[0]["title"],
+                    exact[0]["season"], exact[0]["episode"]))
+                return exact[0], 1.0
+            if len(exact) > 1:
+                print("Treehouse anthology marker ambiguous: " + roman.group(1))
+                return None
+
     scored = []
     for episode in episodes:
         candidate = title_variants(episode.get("title"))
@@ -309,11 +337,12 @@ def match_episode_title(filename_title, episodes):
 
     best_score, best = scored[0]
     second_score = scored[1][0] if len(scored) > 1 else 0.0
+    print("Episode title candidates: %s | best=%s S%02dE%02d %.3f | runner-up=%.3f" % (
+        filename_title, best.get("title"), best.get("season"),
+        best.get("episode"), best_score, second_score))
     if best_score < MATCH_THRESHOLD:
         return None
     if best_score - second_score < MATCH_MARGIN:
-        # Identical episode titles can occur in different seasons. Never
-        # guess which one is intended from title similarity alone.
         print("Episode title match ambiguous: %s (%.3f / %.3f)" %
               (filename_title, best_score, second_score))
         return None
@@ -327,10 +356,15 @@ def move_sidecars(source_stem, destination_stem):
             shutil.move(old, new)
 
 def mario_three_digit_match(title, series_name):
-    words = [re.escape(part) for part in re.split(r"\s+", series_name.strip()) if part]
-    if not words:
+    # The configured playlist/folder may add descriptors such as
+    # "- Full Series"; use the canonical series name in the actual title.
+    canonical = re.search(
+        r"Super\s+Mario\s+Brothers\s+Super\s+Show",
+        series_name, re.I,
+    )
+    if not canonical:
         return None
-    prefix = r"\s+".join(words)
+    prefix = re.escape(canonical.group(0))
     match = re.match(
         r"^\s*" + prefix + r"\s+(\d{3})(?:\s*[-:._]\s*|\s+)(.*)$",
         title, re.I,
@@ -347,10 +381,10 @@ def mario_three_digit_match(title, series_name):
 episode_database = None
 database_attempted = False
 
-# Process playlist folder and subfolders; already organised Season folders
-# are excluded so a second run cannot reclassify or rename them.
+# Revisit existing Season folders as well as the playlist root. This allows
+# files left unmatched by an earlier run to be reconsidered after matching
+# rules improve. Already correctly numbered SxxExx files are left untouched.
 for base, dirs, files in os.walk(root):
-    dirs[:] = [d for d in dirs if not re.match(r"^Season\s+\d+$", d, re.I)]
     for name in list(files):
         if os.path.splitext(name)[1].lower() not in video_exts:
             continue
@@ -359,6 +393,9 @@ for base, dirs, files in os.walk(root):
         stem, ext = os.path.splitext(name)
         indexed = re.match(r"^\d+\s+-\s+(.*)$", stem)
         title = indexed.group(1) if indexed else stem
+        if re.search(r"\bS\d{1,2}E\d{1,3}\b", title, re.I):
+            print("Jellyfin episode already numbered (skipped): " + name)
+            continue
 
         info_path = os.path.join(base, stem + ".info.json")
         info = {}
@@ -561,8 +598,15 @@ for base, _, files in os.walk(root):
             duration = info.get("duration")
             if duration is not None:
                 add(nfo, "runtime", max(1, int(round(float(duration) / 60.0))))
-            add(nfo, "season", info.get("season_number"))
-            add(nfo, "episode", info.get("episode_number"))
+            season_number = info.get("season_number")
+            episode_number = info.get("episode_number")
+            if season_number is None or episode_number is None:
+                numbered = re.search(r"\bS(\d{1,2})E(\d{1,3})\b", os.path.basename(stem), re.I)
+                if numbered:
+                    season_number = int(numbered.group(1))
+                    episode_number = int(numbered.group(2))
+            add(nfo, "season", season_number)
+            add(nfo, "episode", episode_number)
             if info.get("id"):
                 uid = ET.SubElement(nfo, "uniqueid", {"type": "youtube", "default": "true"})
                 uid.text = str(info["id"])
