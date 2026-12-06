@@ -357,8 +357,8 @@ sync_one() {
     rank_name="$(printf '%03d' "$rank")"
     video_url="https://www.youtube.com/watch?v=$video_id"
     say "Downloading selected item $rank/$count: $video_id"
-    if ! "$YTDLP" "${cookie_args[@]}" --no-playlist --concurrent-fragments 4 -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \\
-        --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \\
+    if ! "$YTDLP" "${cookie_args[@]}" --no-playlist --concurrent-fragments 4 -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
+        --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
         -o "$out/$rank_name - %(title).180B [%(id)s].%(ext)s" "$video_url" >>"$LOG" 2>&1; then
       say "WARNING: download failed for selected video $video_id."
       download_failed=1
