@@ -17,7 +17,7 @@ Designed for macOS Bash 3.2. No Docker or separate server is required.
 - Fragmented DASH/HLS downloads use up to four concurrent fragments (`--concurrent-fragments 4`); this can improve some downloads, but does not affect every YouTube format.
 - NFO maintenance gathers video, metadata, and NFO files in one directory traversal.
 - Playlist runs display a clear separator, and logs record timings for metadata retrieval, selection, downloads, verification, post-processing, and the full playlist.
-- Python, yt-dlp, ffmpeg, and the external MEDIA drive are checked once before a sync starts, not once per playlist. **Check requirements** in the menu runs the software checks manually.
+- Python, yt-dlp, and ffmpeg are checked only when you choose **C) Check requirements** from the menu. Starting a playlist does not run a preliminary dependency check; if a required tool is missing or fails, the script reports the problem and suggests the manual check. The external MEDIA drive mount is still safety-checked before the script writes to the destination.
 - Duplicate YouTube video IDs are removed before applying the selection limit.
 - `add` mode keeps existing files; `replace` stages a new folder before swapping it in.
 - Each playlist can define a target resolution (default 480p): prefers the target, otherwise the closest available resolution above it; only if none exists does it fall back to the highest available resolution below it. No video conversion or re-encoding.
