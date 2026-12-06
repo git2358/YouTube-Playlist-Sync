@@ -434,8 +434,20 @@ for base, dirs, files in os.walk(root):
         stem, ext = os.path.splitext(name)
         indexed = re.match(r"^\d+\s+-\s+(.*)$", stem)
         title = indexed.group(1) if indexed else stem
-        if re.search(r"\bS\d{1,2}E\d{1,3}\b", title, re.I):
-            print("Jellyfin episode already numbered (skipped): " + name)
+        provenance_path = os.path.join(base, stem + ".yps-match.json")
+        provenance = {}
+        if os.path.isfile(provenance_path):
+            try:
+                with open(provenance_path, encoding="utf-8") as marker:
+                    provenance = json.load(marker)
+                title = provenance.get("source_title") or title
+                print("Rechecking previously auto-numbered episode: " + name)
+            except (OSError, ValueError):
+                provenance = {}
+        elif re.search(r"\bS\d{1,2}E\d{1,3}\b", title, re.I):
+            # No provenance means this may have been named manually. Never
+            # overwrite it automatically.
+            print("Jellyfin episode already numbered (manual/protected; skipped): " + name)
             continue
 
         info_path = os.path.join(base, stem + ".info.json")
