@@ -438,8 +438,8 @@ def load_wikidata_episode_database():
         episode_raw = (item.get("episodeNumber") or {}).get("value", "")
         title_value = (item.get("title") or {}).get("value", "")
         title = title_value or (item.get("episodeLabel") or {}).get("value", "")
-        season_match = re.search(r"\\d+", str(season_raw))
-        episode_match = re.search(r"\\d+", str(episode_raw))
+        season_match = re.search(r"\d+", str(season_raw))
+        episode_match = re.search(r"\d+", str(episode_raw))
         if not season_match or not episode_match or not title:
             continue
         season_number = int(season_match.group(0))
