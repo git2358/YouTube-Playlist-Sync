@@ -176,9 +176,34 @@ def similarity(a, b):
     return max(seq, overlap * 0.96)
 
 def api_json(url):
-    request = Request(url, headers={"User-Agent": "YouTube-Playlist-Sync/1.0"})
-    with urlopen(request, timeout=15) as response:
-        return json.loads(response.read().decode("utf-8"))
+    # Wikimedia asks API clients to identify themselves. Retry transient
+    # throttling/server responses instead of immediately abandoning lookup.
+    headers = {
+        "User-Agent": "YouTube-Playlist-Sync/1.1 (https://github.com/git2358/YouTube-Playlist-Sync)",
+        "Accept": "application/json",
+    }
+    last_error = None
+    for attempt in range(4):
+        request = Request(url, headers=headers)
+        try:
+            with urlopen(request, timeout=20) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            last_error = exc
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            try:
+                delay = min(30, max(2, int(retry_after))) if retry_after else (2 ** attempt) * 2
+            except ValueError:
+                delay = (2 ** attempt) * 2
+            time.sleep(delay)
+        except (URLError, TimeoutError) as exc:
+            last_error = exc
+            if attempt == 3:
+                raise
+            time.sleep((2 ** attempt) * 2)
+    raise last_error
 
 def series_queries(series_name):
     queries = [series_name]
@@ -316,27 +341,33 @@ def load_wikidata_episode_database():
         print("Episode database: Wikidata cache hit for " + str(cached.get("show_name") or series))
         return cached["episodes"]
 
-    languages = ("en", "fr", "it", "de", "es", "cs", "ru")
     entity_ids = set()
     queries = series_queries(series)
-    for query in queries:
-        for language in languages:
-            try:
-                result = api_json("https://www.wikidata.org/w/api.php?" + urlencode({
-                    "action": "wbsearchentities",
-                    "search": query,
-                    "language": language,
-                    "uselang": "en",
-                    "type": "item",
-                    "limit": 20,
-                    "format": "json",
-                }))
-                for item in result.get("search", []):
-                    if item.get("id"):
-                        entity_ids.add(item["id"])
-            except Exception as exc:
-                print("Wikidata series search warning: " + str(exc))
-                continue
+    # Picks uses multilingual lookup for film titles. For series discovery,
+    # use the canonical alias in English first: repeated language searches
+    # triggered Wikimedia rate limits and rarely added useful candidates.
+    canonical_queries = list(reversed(queries))
+    for query in canonical_queries:
+        try:
+            result = api_json("https://www.wikidata.org/w/api.php?" + urlencode({
+                "action": "wbsearchentities",
+                "search": query,
+                "language": "en",
+                "uselang": "en",
+                "type": "item",
+                "limit": 20,
+                "format": "json",
+            }))
+            for item in result.get("search", []):
+                if item.get("id"):
+                    entity_ids.add(item["id"])
+            if entity_ids:
+                break
+        except Exception as exc:
+            print("Wikidata series search warning: " + str(exc))
+            # Do not hammer the service with alternate queries after a
+            # throttling response; the next run can retry using backoff.
+            break
 
     if not entity_ids:
         print("Wikidata: no series entity candidates for " + series)
@@ -369,6 +400,7 @@ def load_wikidata_episode_database():
         return any(term in description for term in (
             "television series", "tv series", "animated series",
             "animated television", "children's series", "children's television",
+            "animated sitcom", "sitcom", "cartoon series", "stop-motion series",
         ))
 
     def entity_score(entity):
