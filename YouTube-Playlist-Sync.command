@@ -126,8 +126,8 @@ elif method == "random":
     random.SystemRandom().shuffle(entries)
 if limit != "all":
     entries = entries[:int(limit)]
-for rank, (_, entry) in enumerate(entries, 1):
-    print("%d\t%s" % (rank, entry["id"]))
+for playlist_position, entry in entries:
+    print("%d\t%s" % (playlist_position, entry["id"]))
 PY
 }
 download_series_poster() {
@@ -348,15 +348,17 @@ sync_one() {
   [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
   download_failed=0
   download_start="$(date +%s)"
-  while IFS="$(printf '\t')" read -r rank video_id; do
+  selected_item=0
+  while IFS="$(printf '\t')" read -r playlist_position video_id; do
     [ -n "$video_id" ] || continue
+    selected_item=$((selected_item+1))
     if video_exists_by_id "$id_index" "$video_id"; then
-      say "Already present: $video_id"
+      say "Already present at playlist position $playlist_position: $video_id"
       continue
     fi
-    rank_name="$(printf '%03d' "$rank")"
+    rank_name="$(printf '%03d' "$playlist_position")"
     video_url="https://www.youtube.com/watch?v=$video_id"
-    say "Downloading selected item $rank/$count: $video_id"
+    say "Downloading selected item $selected_item/$count (playlist position $playlist_position): $video_id"
     if ! "$YTDLP" "${cookie_args[@]}" --no-playlist --concurrent-fragments 4 -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
         --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
         -o "$out/$rank_name - %(title).180B [%(id)s].%(ext)s" "$video_url" >>"$LOG" 2>&1; then
