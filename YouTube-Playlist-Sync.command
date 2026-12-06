@@ -399,9 +399,12 @@ PY
 }
 main() {
   echo "YouTube Playlist Sync"; load_config
-  if [ "${#URLS[@]}" -eq 0 ]; then echo "No playlists configured. Edit $CONFIG"; open -t "$CONFIG" 2>/dev/null; pause; exit 0; fi
   while true; do
     load_config
+    if [ "${#URLS[@]}" -eq 0 ]; then
+      echo
+      echo "No playlists configured. Choose E to edit the configuration or U to install/update yt-dlp."
+    fi
     echo
     echo "============================================================"
     echo "                    YOUTUBE PLAYLISTS"
@@ -423,7 +426,14 @@ main() {
     echo "============================================================"
     read -r -p "Choose a playlist number or option letter: " choice
     case "$choice" in
-      0) failures=0; for ((i=0;i<${#URLS[@]};i++)); do sync_one "$i" || failures=$((failures+1)); done; echo "Finished. Failed playlists: $failures";;
+      0)
+        if [ "${#URLS[@]}" -eq 0 ]; then
+          echo "No playlists configured."
+        else
+          failures=0
+          for ((i=0;i<${#URLS[@]};i++)); do sync_one "$i" || failures=$((failures+1)); done
+          echo "Finished. Failed playlists: $failures"
+        fi;;
       [1-9]|[1-9][0-9]*)
         if [ "$choice" -ge 1 ] 2>/dev/null && [ "$choice" -le "${#URLS[@]}" ] 2>/dev/null; then
           sync_one "$((choice-1))"
