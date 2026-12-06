@@ -133,7 +133,7 @@ def clean_episode_title(value):
     return re.sub(r"\s+", " ", value).strip()
 
 def normalise_title(value):
-    value = unicodedata.normalize("NFKD", str(value or "").casefold())
+    value = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", str(value or "")).casefold())
     value = "".join(ch for ch in value if not unicodedata.combining(ch))
     value = value.replace("&", " and ")
     value = value.replace("æ", "ae").replace("œ", "oe").replace("ß", "ss")
@@ -300,33 +300,72 @@ def load_episode_database():
     print("Episode database: no confident TVMaze series match for " + series)
     return []
 
+def roman_to_int(value):
+    values = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+    total = 0
+    previous = 0
+    for char in reversed(value.upper()):
+        current = values.get(char, 0)
+        total += -current if current < previous else current
+        previous = max(previous, current)
+    return total
+
+def int_to_roman(number):
+    pairs = ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+             (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+             (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"))
+    result = []
+    for value, numeral in pairs:
+        while number >= value:
+            result.append(numeral)
+            number -= value
+    return "".join(result)
+
 def match_episode_title(filename_title, episodes):
     query = title_variants(filename_title)
     if not query or not episodes:
         return None
 
-    # Simpsons Treehouse videos frequently use the anthology instalment
-    # (Roman numeral) in parentheses after the segment title. Match that
-    # explicit instalment against the actual Treehouse episode title.
+    # Exact normalised title matches are safe even when other episodes have
+    # similar names. This handles punctuation and Unicode variants.
+    exact_titles = [
+        episode for episode in episodes
+        if title_variants(episode.get("title")) == query
+    ]
+    if len(exact_titles) == 1:
+        episode = exact_titles[0]
+        print("Exact episode title match: %s -> %s S%02dE%02d" % (
+            filename_title, episode["title"], episode["season"], episode["episode"]))
+        return episode, 1.0
+    if len(exact_titles) > 1:
+        print("Exact episode title match ambiguous: " + filename_title)
+        return None
+
+    # Simpsons Treehouse videos often identify the anthology instalment
+    # rather than the segment. Accept Roman numerals and Arabic numbers.
     if "treehouse of horror" in normalise_title(series):
-        roman = re.search(
-            r"\btreehouse\s+of\s+horror\s+(I{1,3}|IV|V|VI{0,3}|IX|X{1,3}|XL|L)\b",
-            filename_title, re.I,
+        marker = re.search(
+            r"\btreehouse\s+of\s+horror\s+(?:episode\s+)?"
+            r"(M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})|\d{1,2})\b",
+            unicodedata.normalize("NFKC", filename_title), re.I,
         )
-        if roman:
-            target = normalise_title("Treehouse of Horror " + roman.group(1))
-            exact = [
-                episode for episode in episodes
-                if normalise_title(episode.get("title")) == target
-            ]
-            if len(exact) == 1:
-                print("Treehouse anthology marker: %s -> %s S%02dE%02d" % (
-                    roman.group(1), exact[0]["title"],
-                    exact[0]["season"], exact[0]["episode"]))
-                return exact[0], 1.0
-            if len(exact) > 1:
-                print("Treehouse anthology marker ambiguous: " + roman.group(1))
-                return None
+        if marker:
+            raw_number = marker.group(1).upper()
+            number = int(raw_number) if raw_number.isdigit() else roman_to_int(raw_number)
+            if number > 0:
+                target = normalise_title("Treehouse of Horror " + int_to_roman(number))
+                exact = [
+                    episode for episode in episodes
+                    if normalise_title(episode.get("title")) == target
+                ]
+                if len(exact) == 1:
+                    episode = exact[0]
+                    print("Treehouse anthology marker: %s -> %s S%02dE%02d" % (
+                        raw_number, episode["title"], episode["season"], episode["episode"]))
+                    return episode, 1.0
+                if len(exact) > 1:
+                    print("Treehouse anthology marker ambiguous: " + raw_number)
+                    return None
 
     scored = []
     for episode in episodes:
@@ -349,7 +388,7 @@ def match_episode_title(filename_title, episodes):
     return best, best_score
 
 def move_sidecars(source_stem, destination_stem):
-    for suffix in (".jpg", ".jpeg", ".png", ".webp", ".info.json", ".nfo"):
+    for suffix in (".jpg", ".jpeg", ".png", ".webp", ".info.json", ".nfo", ".yps-match.json"):
         old = source_stem + suffix
         new = destination_stem + suffix
         if os.path.isfile(old) and not os.path.exists(new):
@@ -386,6 +425,8 @@ database_attempted = False
 # rules improve. Already correctly numbered SxxExx files are left untouched.
 for base, dirs, files in os.walk(root):
     for name in list(files):
+        if name.startswith("._"):
+            continue
         if os.path.splitext(name)[1].lower() not in video_exts:
             continue
 
@@ -476,6 +517,19 @@ for base, dirs, files in os.walk(root):
                 continue
             shutil.move(src, dest)
             move_sidecars(os.path.join(base, stem), os.path.splitext(dest)[0])
+            # Save provenance for future safe re-evaluation. Existing numbered
+            # files without this marker are treated as potentially manual.
+            marker_path = os.path.splitext(dest)[0] + ".yps-match.json"
+            try:
+                with open(marker_path, "w", encoding="utf-8") as marker:
+                    json.dump({
+                        "source_title": title,
+                        "match_source": match_source,
+                        "season": season,
+                        "episode": episode,
+                    }, marker, ensure_ascii=False, indent=2)
+            except OSError as exc:
+                print("WARNING: could not write match provenance: " + str(exc))
             print("Jellyfin episode (%s): %s" %
                   (match_source, os.path.relpath(dest, root)))
             continue
@@ -557,12 +611,14 @@ video_exts = {".mkv", ".mp4", ".webm", ".m4v"}
 videos = {}
 for base, _, files in os.walk(root):
     for name in files:
+        if name.startswith("._"):
+            continue
         if os.path.splitext(name)[1].lower() in video_exts:
             videos[os.path.splitext(os.path.join(base, name))[0]] = os.path.join(base, name)
 # Remove stale episode NFO files whose corresponding video no longer exists.
 for base, _, files in os.walk(root):
     for name in files:
-        if name.lower() == "tvshow.nfo" or not name.lower().endswith(".nfo"):
+        if name.startswith("._") or name.lower() == "tvshow.nfo" or not name.lower().endswith(".nfo"):
             continue
         path = os.path.join(base, name)
         if os.path.splitext(path)[0] not in videos:
@@ -574,7 +630,7 @@ for base, _, files in os.walk(root):
 # Convert yt-dlp's temporary per-video metadata into Jellyfin episode NFO files.
 for base, _, files in os.walk(root):
     for name in files:
-        if not name.endswith(".info.json"):
+        if name.startswith("._") or not name.endswith(".info.json"):
             continue
         info_path = os.path.join(base, name)
         stem = info_path[:-10]
