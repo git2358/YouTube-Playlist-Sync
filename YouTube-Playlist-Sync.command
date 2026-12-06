@@ -126,8 +126,8 @@ elif method == "random":
     random.SystemRandom().shuffle(entries)
 if limit != "all":
     entries = entries[:int(limit)]
-for playlist_position, entry in entries:
-    print("%d\t%s" % (playlist_position, entry["id"]))
+for _, entry in entries:
+    print(entry["id"])
 PY
 }
 download_series_poster() {
@@ -135,8 +135,8 @@ download_series_poster() {
 import glob, os, shutil, sys
 root = sys.argv[1]
 candidates = sorted(
-    p for p in glob.glob(os.path.join(root, "[0-9][0-9][0-9] - *.jpg"))
-    if os.path.isfile(p) and os.path.basename(p) != "poster.jpg"
+    p for p in glob.glob(os.path.join(root, "*.jpg"))
+    if os.path.isfile(p) and os.path.basename(p).lower() != "poster.jpg"
 )
 if not candidates:
     print("WARNING: no downloaded numbered JPG thumbnail was found.")
@@ -272,7 +272,7 @@ import os, re, sys
 selected, root = sys.argv[1:3]
 extensions = {".mkv", ".mp4", ".webm", ".m4v"}
 with open(selected, encoding="utf-8") as handle:
-    required = {line.rstrip("\n").split("\t")[1] for line in handle if len(line.rstrip("\n").split("\t")) >= 2}
+    required = {line.strip() for line in handle if line.strip()}
 found = set()
 for base, _, files in os.walk(root):
     for name in files:
@@ -349,19 +349,18 @@ sync_one() {
   download_failed=0
   download_start="$(date +%s)"
   selected_item=0
-  while IFS="$(printf '\t')" read -r playlist_position video_id; do
+  while IFS= read -r video_id; do
     [ -n "$video_id" ] || continue
     selected_item=$((selected_item+1))
     if video_exists_by_id "$id_index" "$video_id"; then
-      say "Already present at playlist position $playlist_position: $video_id"
+      say "Already present: $video_id"
       continue
     fi
-    rank_name="$(printf '%03d' "$playlist_position")"
     video_url="https://www.youtube.com/watch?v=$video_id"
-    say "Downloading selected item $selected_item/$count (playlist position $playlist_position): $video_id"
+    say "Downloading selected item $selected_item/$count: $video_id"
     if ! "$YTDLP" "${cookie_args[@]}" --no-playlist --concurrent-fragments 4 -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
         --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
-        -o "$out/$rank_name - %(title).180B [%(id)s].%(ext)s" "$video_url" >>"$LOG" 2>&1; then
+        -o "$out/%(title).180B [%(id)s].%(ext)s" "$video_url" >>"$LOG" 2>&1; then
       say "WARNING: download failed for selected video $video_id."
       download_failed=1
     fi
