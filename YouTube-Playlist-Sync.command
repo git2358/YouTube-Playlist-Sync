@@ -343,9 +343,13 @@ sync_one() {
       download_failed=1
     fi
   done < "$selected"
-  if ! verify_selected_ids "$selected" "$out"; then
+  missing_ids="$(verify_selected_ids "$selected" "$out")"
+  verify_status=$?
+  if [ "$verify_status" -ne 0 ]; then
     say "ERROR: selected videos are missing after download:"
-    verify_selected_ids "$selected" "$out" | while IFS= read -r missing_id; do say "  Missing: $missing_id"; done
+    printf '%s\n' "$missing_ids" | while IFS= read -r missing_id; do
+      [ -n "$missing_id" ] && say "  Missing: $missing_id"
+    done
     if [ "$mode" = replace ]; then rm -rf "$stage"; ACTIVE_STAGE=""; fi
     return 1
   fi
@@ -368,6 +372,7 @@ sync_one() {
       ACTIVE_TARGET=""
     else
       if [ -d "$backup" ]; then mv "$backup" "$target"; fi
+      [ -d "$stage" ] && rm -rf "$stage"
       ACTIVE_BACKUP=""
       ACTIVE_STAGE=""
       say "ERROR: replacement failed; restored previous folder."
