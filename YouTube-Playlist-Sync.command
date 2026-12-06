@@ -654,6 +654,26 @@ sync_one() {
   fi
   say "Completed: $target"
 }
+reorganise_existing() {
+  load_config
+  failures=0
+  for ((i=0;i<${#URLS[@]};i++)); do
+    folderopt="${FOLDERS[$i]}"
+    meta="$LOGDIR/playlist-$i.json"
+    if [ ! -f "$meta" ]; then
+      playlist_json "${URLS[$i]}" "$meta" || { say "ERROR: could not read playlist metadata for existing-folder organisation."; failures=$((failures+1)); continue; }
+    fi
+    title="$(title_from_json "$meta")"
+    if [ "$folderopt" = auto ]; then folder="$(safe_name "$title")"; else folder="$(safe_name "$folderopt")"; fi
+    target="$MEDIA/$folder"
+    if [ ! -d "$target" ]; then say "Existing folder not found; skipped: $target"; continue; fi
+    say "Reorganising existing files (no downloads): $target"
+    organise_jellyfin "$target" "$folder" >>"$LOG" 2>&1 || { say "WARNING: episode organisation had an issue: $target"; failures=$((failures+1)); }
+    write_nfo_files "$target" "$meta" "$folder" >>"$LOG" 2>&1 || { say "WARNING: NFO generation had an issue: $target"; failures=$((failures+1)); }
+    say "Reorganisation completed: $target"
+  done
+  say "Existing-folder reorganisation finished. Issues: $failures"
+}
 update_ytdlp() {
   url="$("$PY" - <<'PY'
 import json,urllib.request
@@ -679,11 +699,13 @@ main() {
       pname="$(title_from_json "$meta")"
       echo "$((i+2))) $pname [${SELECTS[$i]} ${LIMITS[$i]} | ${MODES[$i]}]"
     done
-    edit=$((${#URLS[@]}+2)); echo "$edit) Edit playlist configuration"; echo "$((edit+1))) Update yt-dlp"; echo "$((edit+2))) Exit"
+    reorganise=$((${#URLS[@]}+2)); echo "$reorganise) Reorganise existing folders (no downloads)"
+    edit=$((${#URLS[@]}+3)); echo "$edit) Edit playlist configuration"; echo "$((edit+1))) Update yt-dlp"; echo "$((edit+2))) Exit"
     read -r -p "Choose: " choice
     case "$choice" in
       1) failures=0; for ((i=0;i<${#URLS[@]};i++)); do sync_one "$i" || failures=$((failures+1)); done; echo "Finished. Failed playlists: $failures";;
       *) if [ "$choice" -ge 2 ] 2>/dev/null && [ "$choice" -le $((${#URLS[@]}+1)) ] 2>/dev/null; then sync_one "$((choice-2))"
+         elif [ "$choice" -eq "$reorganise" ] 2>/dev/null; then reorganise_existing
          elif [ "$choice" -eq "$edit" ] 2>/dev/null; then open -t "$CONFIG"
          elif [ "$choice" -eq $((edit+1)) ] 2>/dev/null; then update_ytdlp
          elif [ "$choice" -eq $((edit+2)) ] 2>/dev/null; then break
