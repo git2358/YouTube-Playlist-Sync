@@ -30,16 +30,17 @@ check_drive() {
 make_config() {
 cat > "$CONFIG" <<'EOF'
 # One playlist per line:
-# URL | LIMIT | SELECTION | MODE | FOLDER
+# URL | LIMIT | SELECTION | MODE | FOLDER | TARGET_RESOLUTION
 # LIMIT: all or a number. SELECTION: top, random, newest, oldest.
 # MODE: add or replace. FOLDER: auto or a folder name.
+# TARGET_RESOLUTION: target video height in pixels (e.g. 480, 720, 1080); defaults to 480.
 # Example:
 # https://www.youtube.com/playlist?list=PLxxxxxxxx | 10 | top | add | auto
 EOF
 }
 load_config() {
   [ -f "$CONFIG" ] || make_config
-  URLS=(); LIMITS=(); SELECTS=(); MODES=(); FOLDERS=()
+  URLS=(); LIMITS=(); SELECTS=(); MODES=(); FOLDERS=(); TARGETS=()
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue;; esac
     oldifs="$IFS"; IFS='|'; set -- $line; IFS="$oldifs"
@@ -48,12 +49,18 @@ load_config() {
     s="$(printf '%s' "${3:-top}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
     m="$(printf '%s' "${4:-add}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
     f="$(printf '%s' "${5:-auto}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    r="$(printf '%s' "${6:-480}" | tr -d '[:space:]')"
+    [ -n "$r" ] || r=480
     [ -n "$u" ] || continue
     case "$l" in all|*[!0-9]*|'') echo "Skipping invalid limit: $u"; continue;; esac
     case "$s" in top|random|newest|oldest) ;; *) echo "Skipping invalid selection: $u"; continue;; esac
     case "$m" in add|replace) ;; *) echo "Skipping invalid mode: $u"; continue;; esac
+    case "$r" in *[!0-9]*) echo "Skipping invalid target resolution: $u"; continue;; esac
+    if [ "$r" -lt 1 ] 2>/dev/null || [ "$r" -gt 4320 ] 2>/dev/null; then
+      echo "Skipping invalid target resolution (use 1-4320): $u"; continue
+    fi
     [ -n "$f" ] || f=auto
-    URLS[${#URLS[@]}]="$u"; LIMITS[${#LIMITS[@]}]="$l"; SELECTS[${#SELECTS[@]}]="$s"; MODES[${#MODES[@]}]="$m"; FOLDERS[${#FOLDERS[@]}]="$f"
+    URLS[${#URLS[@]}]="$u"; LIMITS[${#LIMITS[@]}]="$l"; SELECTS[${#SELECTS[@]}]="$s"; MODES[${#MODES[@]}]="$m"; FOLDERS[${#FOLDERS[@]}]="$f"; TARGETS[${#TARGETS[@]}]="$r"
   done < "$CONFIG"
 }
 playlist_json() { "$YTDLP" --flat-playlist --dump-single-json --skip-download "$1" > "$2" 2>>"$LOG"; }
@@ -260,7 +267,7 @@ PY
 }
 
 sync_one() {
-  n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"
+  n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"; targetres="${TARGETS[$n]}"
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
   say "Reading playlist: $url"
   playlist_json "$url" "$meta" || { say "ERROR: playlist metadata could not be read."; return 1; }
@@ -274,7 +281,7 @@ sync_one() {
   if [ "$mode" = replace ]; then rm -rf "$stage"; mkdir -p "$stage" || return 1; out="$stage"
   else mkdir -p "$target" || return 1; out="$target"; fi
   cookie_args=(); [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
-  if ! "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items "$indexes" -f "bv*[height>=480]+ba/b[height>=480]/bv*+ba/b" -S "height:480,fps,+vcodec:h264" --merge-output-format mkv \
+  if ! "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items "$indexes" -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
       --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
       -o "$out/%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s" "$url" >>"$LOG" 2>&1; then
     say "ERROR: download failed; old files retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
