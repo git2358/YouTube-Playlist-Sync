@@ -306,7 +306,7 @@ sync_one() {
   playlist_json "$url" "$meta" || { say "ERROR: playlist metadata could not be read."; return 1; }
   title="$(title_from_json "$meta")"
   if [ "$folderopt" = auto ]; then folder="$(safe_name "$title")"; else folder="$(safe_name "$folderopt")"; fi
-  target="$MEDIA/$folder"; stage="$MEDIA/.${folder}.stage-$"
+  target="$MEDIA/$folder"; stage="$MEDIA/.${folder}.stage-$$"
   select_items "$meta" "$limit" "$method" > "$selected" || return 1
   count="$(wc -l < "$selected" | tr -d ' ')"; [ "$count" -gt 0 ] || { say "ERROR: no playlist entries found."; return 1; }
   say "$title | $folder | $method $limit | $mode | $count videos"
@@ -359,7 +359,7 @@ sync_one() {
   download_series_poster "$n" "$url" "$out" || say "WARNING: continuing without a new series poster."
   write_nfo_files "$out" "$meta" "$title" >>"$LOG" 2>&1 || { say "WARNING: NFO generation had an issue; downloaded files retained."; }
   if [ "$mode" = replace ]; then
-    backup="$MEDIA/.${folder}.backup-$"
+    backup="$MEDIA/.${folder}.backup-$$"
     rm -rf "$backup"
     if [ -d "$target" ]; then
       mv "$target" "$backup" || { rm -rf "$stage"; ACTIVE_STAGE=""; return 1; }
