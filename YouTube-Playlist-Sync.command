@@ -272,7 +272,7 @@ with open(output, "w", encoding="utf-8") as handle:
 PY
 }
 video_exists_by_id() {
-  grep -F -x -q "$2" "$1"
+  grep -F -x -q -e "$2" "$1"
 }
 verify_selected_ids() {
   "$PY" - "$1" "$2" <<'PY'
