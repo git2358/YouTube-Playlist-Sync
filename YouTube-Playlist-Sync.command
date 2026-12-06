@@ -18,8 +18,9 @@ find_ytdlp() { [ -x "$BINDIR/yt-dlp" ] && { echo "$BINDIR/yt-dlp"; return; }; [ 
 check_deps() {
   [ -n "$PY" ] || { echo "Python 3 is required."; return 1; }
   command -v ffmpeg >/dev/null 2>&1 || { echo "ffmpeg is required (brew install ffmpeg)."; return 1; }
-  YTDLP="$(find_ytdlp)"; [ -n "$YTDLP" ] || { echo "yt-dlp missing. Choose Update yt-dlp."; return 1; }
-  say "yt-dlp: $("$YTDLP" --version)"; say "ffmpeg: $(ffmpeg -version 2>/dev/null | head -n 1)"
+  YTDLP="$(find_ytdlp)"; [ -n "$YTDLP" ] || { echo "yt-dlp is missing. Choose U) Update yt-dlp from the menu."; return 1; }
+  say "yt-dlp: $("$YTDLP" --version)"
+  say "ffmpeg: $(ffmpeg -version 2>/dev/null | head -n 1)"
 }
 check_drive() {
   if [ ! -d /Volumes/MEDIA ] || ! /usr/sbin/diskutil info /Volumes/MEDIA >/dev/null 2>&1; then
@@ -29,13 +30,16 @@ check_drive() {
 }
 make_config() {
 cat > "$CONFIG" <<'EOF'
-# One playlist per line:
+# One playlist per entry. Optional name comment immediately above each URL:
+# NAME: My Playlist
 # URL | LIMIT | SELECTION | MODE | FOLDER | TARGET_RESOLUTION
-# LIMIT: all or a number. SELECTION: top, random, newest, oldest.
+# LIMIT: all or a positive number. SELECTION: top, random, newest, oldest.
 # MODE: add or replace. FOLDER: auto or a folder name.
 # TARGET_RESOLUTION: target video height in pixels (e.g. 480, 720, 1080); defaults to 480.
+#
 # Example:
-# https://www.youtube.com/playlist?list=PLxxxxxxxx | 10 | top | add | auto
+# NAME: Example Playlist
+# https://www.youtube.com/playlist?list=PLxxxxxxxx | 10 | top | add | auto | 480
 EOF
 }
 load_config() {
@@ -48,21 +52,29 @@ load_config() {
       '#'*)
         comment="$(printf '%s' "${line#\#}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
         case "$comment" in
-          ""|"One playlist per line:"*|"URL |"*|"LIMIT:"*|"MODE:"*|"TARGET_RESOLUTION:"*|"Example:"*) ;;
-          *) pending_name="$comment" ;;
+          NAME:*)
+            pending_name="$(printf '%s' "${comment#NAME:}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            ;;
+          ""|"Copy this file"*|"One playlist per line:"*|"URL |"*|"LIMIT:"*|"SELECTION:"*|"MODE:"*|"FOLDER:"*|"TARGET_RESOLUTION:"*|"Examples:"*|"Example:"*) ;;
+          *)
+            pending_name="$comment"
+            ;;
         esac
         continue;;
     esac
-    oldifs="$IFS"; IFS='|'; set -- $line; IFS="$oldifs"
-    u="$(printf '%s' "${1:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-    l="$(printf '%s' "${2:-all}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
-    s="$(printf '%s' "${3:-top}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
-    m="$(printf '%s' "${4:-add}" | tr '[:upper:]' '[:lower:]' | tr -d ' ')"
-    f="$(printf '%s' "${5:-auto}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-    r="$(printf '%s' "${6:-480}" | tr -d '[:space:]')"
+    IFS='|' read -r u l s m f r <<EOF
+$line
+EOF
+    u="$(printf '%s' "${u:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    l="$(printf '%s' "${l:-all}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    s="$(printf '%s' "${s:-top}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    m="$(printf '%s' "${m:-add}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    f="$(printf '%s' "${f:-auto}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    r="$(printf '%s' "${r:-480}" | tr -d '[:space:]')"
     [ -n "$r" ] || r=480
     [ -n "$u" ] || continue
-    case "$l" in all|*[!0-9]*|'') echo "Skipping invalid limit: $u"; continue;; esac
+    case "$l" in all) ;; *[!0-9]*|'') echo "Skipping invalid limit: $u"; continue;; esac
+    if [ "$l" != all ] && [ "$l" -lt 1 ] 2>/dev/null; then echo "Skipping invalid limit (use all or a positive number): $u"; continue; fi
     case "$s" in top|random|newest|oldest) ;; *) echo "Skipping invalid selection: $u"; continue;; esac
     case "$m" in add|replace) ;; *) echo "Skipping invalid mode: $u"; continue;; esac
     case "$r" in *[!0-9]*) echo "Skipping invalid target resolution: $u"; continue;; esac
@@ -80,27 +92,42 @@ title_from_json() {
   "$PY" - "$1" <<'PY'
 import json,sys
 try:
- d=json.load(open(sys.argv[1],encoding="utf-8")); print(d.get("title") or "YouTube Playlist")
-except Exception: print("YouTube Playlist")
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        data = json.load(handle)
+    print(data.get("title") or "YouTube Playlist")
+except Exception:
+    print("YouTube Playlist")
 PY
 }
 select_items() {
   "$PY" - "$1" "$2" "$3" <<'PY'
-import json,sys,random
-d=json.load(open(sys.argv[1],encoding="utf-8"))
-entries=[(i,e) for i,e in enumerate(d.get("entries") or [],1) if e and e.get("id")]
-method=sys.argv[3]; limit=sys.argv[2]
-if method in ("newest","oldest"):
- def date(x): return x[1].get("upload_date") or x[1].get("release_date") or ""
- known=[x for x in entries if date(x)]
- unknown=[x for x in entries if not date(x)]
- if not known:
-  print("ERROR: YouTube did not provide upload dates; cannot safely sort newest/oldest.",file=sys.stderr); sys.exit(3)
- known.sort(key=date,reverse=(method=="newest"))
- entries=known+unknown
-elif method=="random": random.SystemRandom().shuffle(entries)
-if limit!="all": entries=entries[:int(limit)]
-for i,e in entries: print("%d\t%s"%(e.get("playlist_index") or i,e["id"]))
+import json, sys, random
+with open(sys.argv[1], encoding="utf-8") as handle:
+    data = json.load(handle)
+entries = []
+seen = set()
+for index, entry in enumerate(data.get("entries") or [], 1):
+    if not entry or not entry.get("id") or entry["id"] in seen:
+        continue
+    seen.add(entry["id"])
+    entries.append((index, entry))
+method, limit = sys.argv[3], sys.argv[2]
+if method in ("newest", "oldest"):
+    def date(item):
+        return item[1].get("upload_date") or item[1].get("release_date") or ""
+    known = [item for item in entries if date(item)]
+    unknown = [item for item in entries if not date(item)]
+    if not known:
+        print("ERROR: YouTube did not provide upload dates; cannot safely sort newest/oldest.", file=sys.stderr)
+        sys.exit(3)
+    known.sort(key=date, reverse=(method == "newest"))
+    entries = known + unknown
+elif method == "random":
+    random.SystemRandom().shuffle(entries)
+if limit != "all":
+    entries = entries[:int(limit)]
+for rank, (_, entry) in enumerate(entries, 1):
+    print("%d\t%s" % (rank, entry["id"]))
 PY
 }
 download_series_poster() {
@@ -108,11 +135,11 @@ download_series_poster() {
 import glob, os, shutil, sys
 root = sys.argv[1]
 candidates = sorted(
-    p for p in glob.glob(os.path.join(root, "000 - *.jpg"))
+    p for p in glob.glob(os.path.join(root, "[0-9][0-9][0-9] - *.jpg"))
     if os.path.isfile(p) and os.path.basename(p) != "poster.jpg"
 )
 if not candidates:
-    print("WARNING: no first-playlist thumbnail matching '000 - *.jpg' was found.")
+    print("WARNING: no downloaded numbered JPG thumbnail was found.")
     sys.exit(1)
 source = candidates[0]
 destination = os.path.join(root, "poster.jpg")
@@ -142,7 +169,8 @@ def write_xml(node, path):
         pass
     tree.write(path, encoding="UTF-8", xml_declaration=True)
 try:
-    playlist = json.load(open(playlist_json, encoding="utf-8"))
+    with open(playlist_json, encoding="utf-8") as handle:
+        playlist = json.load(handle)
 except Exception as exc:
     print("WARNING: could not read playlist metadata for tvshow.nfo: %s" % exc)
     playlist = {}
@@ -215,42 +243,143 @@ for base, _, files in os.walk(root):
 PY
 }
 
+video_exists_by_id() {
+  "$PY" - "$1" "$2" <<'PY'
+import os, sys
+root, video_id = sys.argv[1:3]
+extensions = {".mkv", ".mp4", ".webm", ".m4v"}
+for base, _, files in os.walk(root):
+    for name in files:
+        if "[" + video_id + "]" in name and os.path.splitext(name)[1].lower() in extensions:
+            sys.exit(0)
+sys.exit(1)
+PY
+}
+verify_selected_ids() {
+  "$PY" - "$1" "$2" <<'PY'
+import os, sys
+selected, root = sys.argv[1:3]
+extensions = {".mkv", ".mp4", ".webm", ".m4v"}
+missing = []
+with open(selected, encoding="utf-8") as handle:
+    for line in handle:
+        fields = line.rstrip("\n").split("\t")
+        if len(fields) < 2:
+            continue
+        video_id = fields[1]
+        found = False
+        for base, _, files in os.walk(root):
+            if any(("[" + video_id + "]") in name and os.path.splitext(name)[1].lower() in extensions for name in files):
+                found = True
+                break
+        if not found:
+            missing.append(video_id)
+for video_id in missing:
+    print(video_id)
+sys.exit(1 if missing else 0)
+PY
+}
+ACTIVE_STAGE=""
+ACTIVE_BACKUP=""
+ACTIVE_TARGET=""
+cleanup_on_signal() {
+  signal="$1"
+  if [ -n "$ACTIVE_STAGE" ] && [ -d "$ACTIVE_STAGE" ]; then rm -rf "$ACTIVE_STAGE"; fi
+  if [ -n "$ACTIVE_BACKUP" ] && [ -d "$ACTIVE_BACKUP" ]; then
+    if [ -n "$ACTIVE_TARGET" ] && [ ! -e "$ACTIVE_TARGET" ]; then
+      mv "$ACTIVE_BACKUP" "$ACTIVE_TARGET" 2>/dev/null
+    else
+      say "Recovery backup retained after interruption: $ACTIVE_BACKUP"
+    fi
+  fi
+  exit 130
+}
+trap 'cleanup_on_signal INT' INT
+trap 'cleanup_on_signal TERM' TERM
+
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"; targetres="${TARGETS[$n]}"
+  check_deps || return 1
+  check_drive || return 1
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
   say "Reading playlist: $url"
   playlist_json "$url" "$meta" || { say "ERROR: playlist metadata could not be read."; return 1; }
   title="$(title_from_json "$meta")"
   if [ "$folderopt" = auto ]; then folder="$(safe_name "$title")"; else folder="$(safe_name "$folderopt")"; fi
-  target="$MEDIA/$folder"; stage="$MEDIA/.${folder}.stage-$$"
+  target="$MEDIA/$folder"; stage="$MEDIA/.${folder}.stage-$"
   select_items "$meta" "$limit" "$method" > "$selected" || return 1
   count="$(wc -l < "$selected" | tr -d ' ')"; [ "$count" -gt 0 ] || { say "ERROR: no playlist entries found."; return 1; }
-  indexes="$(awk -F '\t' '{print $1}' "$selected" | paste -sd, -)"
   say "$title | $folder | $method $limit | $mode | $count videos"
-  if [ "$mode" = replace ]; then rm -rf "$stage"; mkdir -p "$stage" || return 1; out="$stage"
-  else mkdir -p "$target" || return 1; out="$target"; fi
-  cookie_args=(); [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
-  if ! "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items "$indexes" -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
-      --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
-      -o "$out/%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s" "$url" >>"$LOG" 2>&1; then
-    say "ERROR: download failed; old files retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
+  if [ "$mode" = replace ]; then
+    rm -rf "$stage"
+    mkdir -p "$stage" || return 1
+    out="$stage"
+    ACTIVE_STAGE="$stage"
+    ACTIVE_TARGET="$target"
+    ACTIVE_BACKUP=""
+  else
+    mkdir -p "$target" || return 1
+    out="$target"
+    ACTIVE_STAGE=""
+    ACTIVE_BACKUP=""
+    ACTIVE_TARGET="$target"
+  fi
+  cookie_args=()
+  [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
+  download_failed=0
+  while IFS="$(printf '\t')" read -r rank video_id; do
+    [ -n "$video_id" ] || continue
+    if video_exists_by_id "$out" "$video_id"; then
+      say "Already present: $video_id"
+      continue
+    fi
+    rank_name="$(printf '%03d' "$rank")"
+    video_url="https://www.youtube.com/watch?v=$video_id"
+    say "Downloading selected item $rank/$count: $video_id"
+    if ! "$YTDLP" "${cookie_args[@]}" --no-playlist -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
+        --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
+        -o "$out/$rank_name - %(title).180B [%(id)s].%(ext)s" "$video_url" >>"$LOG" 2>&1; then
+      say "WARNING: download failed for selected video $video_id."
+      download_failed=1
+    fi
+  done < "$selected"
+  if ! verify_selected_ids "$selected" "$out"; then
+    say "ERROR: selected videos are missing after download:"
+    verify_selected_ids "$selected" "$out" | while IFS= read -r missing_id; do say "  Missing: $missing_id"; done
+    if [ "$mode" = replace ]; then rm -rf "$stage"; ACTIVE_STAGE=""; fi
+    return 1
+  fi
+  if [ "$download_failed" -ne 0 ]; then
+    say "WARNING: yt-dlp reported an error, but every selected video ID is present."
   fi
   download_series_poster "$n" "$url" "$out" || say "WARNING: continuing without a new series poster."
-  write_nfo_files "$out" "$meta" "$folder" >>"$LOG" 2>&1 || { say "WARNING: NFO generation had an issue; downloaded files retained."; }
-  actual="$(find "$out" -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.m4v' \) | wc -l | tr -d ' ')"
-  if [ "$actual" -lt "$count" ]; then
-    say "ERROR: expected $count video files, found $actual. Existing folder retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
-  fi
+  write_nfo_files "$out" "$meta" "$title" >>"$LOG" 2>&1 || { say "WARNING: NFO generation had an issue; downloaded files retained."; }
   if [ "$mode" = replace ]; then
-    backup="$MEDIA/.${folder}.backup-$$"; rm -rf "$backup"
-    [ ! -d "$target" ] || mv "$target" "$backup" || { rm -rf "$stage"; return 1; }
-    if mv "$stage" "$target"; then rm -rf "$backup"; else
-      [ -d "$backup" ] && mv "$backup" "$target"; say "ERROR: replacement failed; restored previous folder."; return 1
+    backup="$MEDIA/.${folder}.backup-$"
+    rm -rf "$backup"
+    if [ -d "$target" ]; then
+      mv "$target" "$backup" || { rm -rf "$stage"; ACTIVE_STAGE=""; return 1; }
+      ACTIVE_BACKUP="$backup"
+    fi
+    if mv "$stage" "$target"; then
+      ACTIVE_STAGE=""
+      if [ -d "$backup" ]; then rm -rf "$backup"; fi
+      ACTIVE_BACKUP=""
+      ACTIVE_TARGET=""
+    else
+      if [ -d "$backup" ]; then mv "$backup" "$target"; fi
+      ACTIVE_BACKUP=""
+      ACTIVE_STAGE=""
+      say "ERROR: replacement failed; restored previous folder."
+      return 1
     fi
   fi
   say "Completed: $target"
+  ACTIVE_TARGET=""
 }
 update_ytdlp() {
+  [ -n "$PY" ] || { echo "Python 3 is required to update yt-dlp."; return 1; }
+  command -v curl >/dev/null 2>&1 || { echo "curl is required to update yt-dlp."; return 1; }
   url="$("$PY" - <<'PY'
 import json,urllib.request
 r=urllib.request.Request("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest",headers={"User-Agent":"YouTube-Playlist-Sync"})
@@ -266,7 +395,6 @@ PY
 main() {
   echo "YouTube Playlist Sync"; load_config
   if [ "${#URLS[@]}" -eq 0 ]; then echo "No playlists configured. Edit $CONFIG"; open -t "$CONFIG" 2>/dev/null; pause; exit 0; fi
-  check_deps || { pause; exit 1; }; check_drive || { pause; exit 1; }
   while true; do
     load_config
     echo
