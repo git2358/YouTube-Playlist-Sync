@@ -590,6 +590,8 @@ def mario_three_digit_match(title, series_name):
 # Load the external episode list once per organiser run, not once per video.
 episode_database = None
 database_attempted = False
+wikidata_episode_database = None
+wikidata_database_attempted = False
 
 # Revisit existing Season folders as well as the playlist root. This allows
 # files left unmatched by an earlier run to be reconsidered after matching
@@ -670,18 +672,26 @@ for base, dirs, files in os.walk(root):
             if not database_attempted:
                 episode_database = load_episode_database()
                 database_attempted = True
-            if not episode_database:
-                episode_database = load_wikidata_episode_database()
-            if episode_database:
-                result = match_episode_title(title, episode_database)
+            result = match_episode_title(title, episode_database) if episode_database else None
+            if not result:
+                # Try Wikidata for titles TVMaze does not recognise. This is
+                # especially useful for alternate episode titles and sparse
+                # TVMaze catalogues; weak/ambiguous matches remain unmatched.
+                if not wikidata_database_attempted:
+                    wikidata_episode_database = load_wikidata_episode_database()
+                    wikidata_database_attempted = True
+                result = match_episode_title(title, wikidata_episode_database) if wikidata_episode_database else None
                 if result:
-                    episode, confidence = result
-                    detected = (
-                        episode["season"],
-                        episode["episode"],
-                        clean_episode_title(episode["title"]),
-                    )
-                    match_source = "episode title database (%.3f)" % confidence
+                    match_source = "Wikidata episode title database (%.3f)" % result[1]
+            if result:
+                episode, confidence = result
+                detected = (
+                    episode["season"],
+                    episode["episode"],
+                    clean_episode_title(episode["title"]),
+                )
+                if not match_source:
+                    match_source = "TVMaze episode title database (%.3f)" % confidence
 
         if detected:
             season, episode, episode_title = detected
