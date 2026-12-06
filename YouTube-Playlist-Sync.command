@@ -405,7 +405,8 @@ def mario_three_digit_match(title, series_name):
         return None
     prefix = re.escape(canonical.group(0))
     match = re.match(
-        r"^\s*" + prefix + r"\s+(\d{3})(?:\s*[-:._]\s*|\s+)(.*)$",
+        r"^\s*" + prefix +
+        r"(?:\s*[-–—]\s*Full\s+Series)?\s*[-:._ ]*\s*(\d{3})(?:\s*[-:._]\s*|\s+)(.*)$",
         title, re.I,
     )
     if not match:
