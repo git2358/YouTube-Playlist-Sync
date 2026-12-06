@@ -308,9 +308,9 @@ trap 'cleanup_on_signal TERM' TERM
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"; targetres="${TARGETS[$n]}"
   playlist_start="$(date +%s)"
-  printf '\n============================================================\\n'
-  printf ' STARTING PLAYLIST %s: %s\\n' "$((n+1))" "${NAMES[$n]}"
-  printf '%s\\n' '============================================================'
+  printf '\n============================================================\n'
+  printf ' STARTING PLAYLIST %s: %s\n' "$((n+1))" "${NAMES[$n]}"
+  printf '%s\n' '============================================================'
   check_deps || return 1
   check_drive || return 1
   meta="$LOGDIR/playlist-$n.json"; selected="$LOGDIR/selected-$n.tsv"
@@ -363,7 +363,7 @@ sync_one() {
       say "WARNING: download failed for selected video $video_id."
       download_failed=1
     fi
-    printf '%s\\n' "$video_id" >> "$id_index"
+    printf '%s\n' "$video_id" >> "$id_index"
   done < "$selected"
   download_end="$(date +%s)"
   say "Download phase: $((download_end-download_start)) seconds"
@@ -414,7 +414,7 @@ sync_one() {
   playlist_end="$(date +%s)"
   say "Playlist total time: $((playlist_end-playlist_start)) seconds"
   ACTIVE_TARGET=""
-  printf '%s\\n' '------------------------------------------------------------'
+  printf '%s\n' '------------------------------------------------------------'
 }
 update_ytdlp() {
   [ -n "$PY" ] || { echo "Python 3 is required to update yt-dlp."; return 1; }
