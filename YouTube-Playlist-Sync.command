@@ -300,6 +300,8 @@ ACTIVE_BACKUP=""
 ACTIVE_TARGET=""
 cleanup_on_signal() {
   signal="$1"
+  for worker_pid in $(jobs -pr); do kill "$worker_pid" 2>/dev/null; done
+  wait 2>/dev/null
   if [ -n "$ACTIVE_STAGE" ] && [ -d "$ACTIVE_STAGE" ]; then rm -rf "$ACTIVE_STAGE"; fi
   if [ -n "$ACTIVE_BACKUP" ] && [ -d "$ACTIVE_BACKUP" ]; then
     if [ -n "$ACTIVE_TARGET" ] && [ ! -e "$ACTIVE_TARGET" ]; then
@@ -312,6 +314,19 @@ cleanup_on_signal() {
 }
 trap 'cleanup_on_signal INT' INT
 trap 'cleanup_on_signal TERM' TERM
+
+finish_download_worker() {
+  worker_pid="$1"; worker_log="$2"; worker_id="$3"
+  wait "$worker_pid"; worker_status=$?
+  [ -f "$worker_log" ] && cat "$worker_log" >> "$LOG"
+  if [ "$worker_status" -ne 0 ]; then
+    say "WARNING: download failed for selected video $worker_id."
+    download_failed=1
+  else
+    say "Download worker completed: $worker_id"
+  fi
+  rm -f "$worker_log"
+}
 
 sync_one() {
   n="$1"; url="${URLS[$n]}"; limit="${LIMITS[$n]}"; method="${SELECTS[$n]}"; mode="${MODES[$n]}"; folderopt="${FOLDERS[$n]}"; targetres="${TARGETS[$n]}"
@@ -357,6 +372,11 @@ sync_one() {
   download_failed=0
   download_start="$(date +%s)"
   selected_item=0
+  worker_pids=()
+  worker_logs=()
+  worker_ids=()
+  max_parallel=2
+  say "Download concurrency: $max_parallel videos at a time; 4 fragments per video."
   while IFS= read -r video_id; do
     [ -n "$video_id" ] || continue
     selected_item=$((selected_item+1))
@@ -365,15 +385,30 @@ sync_one() {
       continue
     fi
     video_url="https://www.youtube.com/watch?v=$video_id"
-    say "Downloading selected item $selected_item/$count: $video_id"
-    if ! "$YTDLP" "${cookie_args[@]}" --no-playlist --concurrent-fragments 4 -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
+    say "Starting download $selected_item/$count: $video_id"
+    worker_log="$LOGDIR/download-$n-$video_id-$$.log"
+    (
+      "$YTDLP" "${cookie_args[@]}" --no-playlist --concurrent-fragments 4 -f "bv*[height>=$targetres]+ba/b[height>=$targetres]/bv*+ba/b" -S "height:$targetres,fps,+vcodec:h264" --merge-output-format mkv \
         --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
-        -o "$out/%(title).180B [%(id)s].%(ext)s" "$video_url" >>"$LOG" 2>&1; then
-      say "WARNING: download failed for selected video $video_id."
-      download_failed=1
-    fi
+        -o "$out/%(title).180B [%(id)s].%(ext)s" "$video_url" >"$worker_log" 2>&1
+    ) &
+    worker_pids[${#worker_pids[@]}]=$!
+    worker_logs[${#worker_logs[@]}]="$worker_log"
+    worker_ids[${#worker_ids[@]}]="$video_id"
     printf '%s\n' "$video_id" >> "$id_index"
+    if [ "${#worker_pids[@]}" -ge "$max_parallel" ]; then
+      finish_download_worker "${worker_pids[0]}" "${worker_logs[0]}" "${worker_ids[0]}"
+      worker_pids=("${worker_pids[@]:1}")
+      worker_logs=("${worker_logs[@]:1}")
+      worker_ids=("${worker_ids[@]:1}")
+    fi
   done < "$selected"
+  while [ "${#worker_pids[@]}" -gt 0 ]; do
+    finish_download_worker "${worker_pids[0]}" "${worker_logs[0]}" "${worker_ids[0]}"
+    worker_pids=("${worker_pids[@]:1}")
+    worker_logs=("${worker_logs[@]:1}")
+    worker_ids=("${worker_ids[@]:1}")
+  done
   download_end="$(date +%s)"
   say "Download phase: $((download_end-download_start)) seconds"
   rm -f "$id_index"
