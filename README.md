@@ -12,7 +12,7 @@ Designed for macOS Bash 3.2. No Docker or separate server is required.
 - Menu to synchronise all playlists or select an individual playlist by its configured name.
 - Playlist names can be supplied with a `# NAME:` comment in the configuration file.
 - Selection: `top`, `random`, `newest`, or `oldest`; limit: a positive number or `all`.
-- Selected videos are downloaded individually in selection order and numbered from `001`, so Jellyfin's filename sorting follows the selected order.\n- Existing video IDs are indexed with one directory scan before downloading, rather than recursively rescanning the media folder for every selected video. Final verification checks all selected IDs in one scan.\n- Fragmented DASH/HLS downloads use up to four concurrent fragments (`--concurrent-fragments 4`); this can improve some downloads, but does not affect every YouTube format.\n- NFO maintenance gathers video, metadata, and NFO files in one directory traversal.\n- Playlist runs display a clear separator, and logs record timings for metadata retrieval, selection, downloads, verification, post-processing, and the full playlist.
+- Selected videos are downloaded individually in the chosen selection order, but filenames retain each video's original one-based YouTube playlist position (for example, positions 6, 8 and 10 become `006`, `008` and `010`). Sorting and limiting do not renumber the videos.\n- Existing video IDs are indexed with one directory scan before downloading, rather than recursively rescanning the media folder for every selected video. Final verification checks all selected IDs in one scan.\n- Fragmented DASH/HLS downloads use up to four concurrent fragments (`--concurrent-fragments 4`); this can improve some downloads, but does not affect every YouTube format.\n- NFO maintenance gathers video, metadata, and NFO files in one directory traversal.\n- Playlist runs display a clear separator, and logs record timings for metadata retrieval, selection, downloads, verification, post-processing, and the full playlist.
 - Duplicate YouTube video IDs are removed before applying the selection limit.
 - `add` mode keeps existing files; `replace` stages a new folder before swapping it in.
 - Each playlist can define a target resolution (default 480p): prefers the target, otherwise the closest available resolution above it; only if none exists does it fall back to the highest available resolution below it. No video conversion or re-encoding.
@@ -78,7 +78,7 @@ Older five-field configuration lines remain valid and default to 480p.
 - `random` shuffles the unique entries before downloading.
 - `newest` and `oldest` sort entries using upload or release dates returned by YouTube's flat playlist metadata. Entries without dates are placed after dated entries. If no entries have dates, the script stops rather than pretending it can sort chronologically.
 - Each selected video is downloaded separately using its YouTube video ID. This preserves the chosen order instead of relying on yt-dlp's playlist-item processing order. The script intentionally retains this per-video approach: a single batch invocation can change numbering when `add` mode skips videos already present, unless the output naming and skip logic are redesigned and thoroughly tested.
-- Downloaded filenames are numbered in selected order (for example, `001 - Title [videoID].mkv`). In `add` mode, files already present by video ID are left untouched and are not renumbered.
+- Downloaded filenames use the video's original one-based position in the YouTube playlist (for example, `006 - Title [videoID].mkv`). The download order can differ from the filename numbering when using `newest`, `oldest` or `random`. In `add` mode, files already present by video ID are left untouched, and missing videos retain their original playlist-position numbers.
 
 ## Safety and behaviour
 
@@ -86,7 +86,7 @@ Older five-field configuration lines remain valid and default to 480p.
 - **Replace** downloads to a staging folder first. The old folder is retained unless every selected video ID is present in the staged folder. The folder swap uses a temporary backup and attempts restoration if installation fails. Interrupt handling removes the active staging folder and attempts to restore a backup if the target folder is missing; a backup is retained for manual recovery if a target already exists.
 - Duplicate IDs in playlist metadata are removed before the selection limit is applied.
 - The series title in `tvshow.nfo` is the actual YouTube playlist title, even when a custom folder name is used.
-- The series poster is copied from the first available numbered JPG thumbnail in selected order.
+- The series poster is copied from the first available numbered JPG thumbnail, which is the lowest original playlist position among the downloaded thumbnails.
 - The script stops if `/Volumes/MEDIA` is not mounted, avoiding accidental downloads to the internal disk.
 - Safari cookies are read locally and are not stored in this repository. Safari cookies are enabled when `YOUTUBE_COOKIES` is unset, empty, or set to `safari`. Any other value (for example, `YOUTUBE_COOKIES=none`) skips Safari cookie use.
 - Video is downloaded directly from YouTube using the per-playlist target resolution (480p by default). It prefers the target, then the closest resolution above it, and only falls back to the highest available resolution below it when no format at or above the target exists. No video re-encoding or resizing is performed, so the source frame rate, picture and audio streams are retained. FFmpeg is still required to merge separate video/audio streams into MKV and to convert thumbnails.
@@ -100,7 +100,7 @@ Logs are stored in `YouTube-Playlist-Sync-Logs/` beside the script.
 
 - YouTube may change its player challenge or access requirements; update yt-dlp when downloads stop working.
 - Newest/oldest selection depends on dates returned by YouTube's flat playlist metadata. Entries without dates are placed after dated entries, so their exact chronological position is unknown.
-- In `add` mode, existing files keep their existing filenames and numbering. Newly selected files are numbered according to the current selection order; this mode does not rename or reorder previously downloaded files.
+- In `add` mode, existing files keep their existing filenames and numbering. Newly selected files are numbered using their original playlist positions; this mode does not rename or reorder previously downloaded files.
 - ID verification depends on the YouTube ID being present in the downloaded video filename in square brackets.
 
 ## Licence
