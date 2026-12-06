@@ -428,9 +428,9 @@ sync_one() {
   missing_ids="$(verify_selected_ids "$selected" "$out")"
   verify_status=$?
   if [ "$verify_status" -ne 0 ]; then
-    missing_count="$(printf '%s\\n' "$missing_ids" | awk 'NF { n++ } END { print n+0 }')"
+    missing_count="$(printf '%s\n' "$missing_ids" | awk 'NF { n++ } END { print n+0 }')"
     say "ERROR: $missing_count of $count selected videos could not be found after download:"
-    printf '%s\\n' "$missing_ids" | while IFS= read -r missing_id; do
+    printf '%s\n' "$missing_ids" | while IFS= read -r missing_id; do
       [ -n "$missing_id" ] && say "  Missing: $missing_id"
     done
     if [ "$mode" = replace ]; then
