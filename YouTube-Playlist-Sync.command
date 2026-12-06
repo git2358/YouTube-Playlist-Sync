@@ -93,54 +93,115 @@ PY
 }
 organise_jellyfin() {
   "$PY" - "$1" "$2" <<'PY'
-import os, re, sys, shutil
+import json, os, re, sys, shutil
 root, series = sys.argv[1], sys.argv[2]
 video_exts = {".mkv", ".mp4", ".webm", ".m4v"}
+
+# Accept common season/episode spellings, with optional punctuation and spaces.
+# Examples: S05E05, S5E5, S05:E05, S03-E9, S 3 . E 9, 3x9,
+# Season 3 Episode 9, Season 3 - Ep 9.
 patterns = [
-    re.compile(r"\bS(\d{1,2})\s*[._ -]?\s*E(\d{1,3})\b", re.I),
-    re.compile(r"\b(\d{1,2})x(\d{1,3})\b", re.I),
-    re.compile(r"\bSeason\s*(\d{1,2})\s*(?:[,._ -]*Episode|Ep)\s*(\d{1,3})\b", re.I),
+    re.compile(r"\bS\s*(\d{1,2})\s*[:._ -]*\s*E\s*(\d{1,3})\b", re.I),
+    re.compile(r"\b(\d{1,2})\s*[x×]\s*(\d{1,3})\b", re.I),
+    re.compile(r"\bSeason\s*(\d{1,2})\s*[,._: -]*\s*(?:Episode|Ep)\s*(\d{1,3})\b", re.I),
 ]
-season_only = re.compile(r"\bSeason\s*(\d{1,2})\b", re.I)
+season_only_patterns = [
+    re.compile(r"\bSeason\s*(\d{1,2})\b", re.I),
+    re.compile(r"\bS\s*(\d{1,2})\b(?!\s*[:._ -]*\s*E\s*\d)", re.I),
+]
+
+def as_positive_int(value):
+    try:
+        number = int(value)
+        return number if number >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
 def clean_episode_title(value):
     value = re.sub(r"\[[^\]]+\]\s*$", "", value)
     value = re.sub(r"^[\s._-]+|[\s._-]+$", "", value)
     value = re.sub(r"\s+", " ", value)
     return value
+
 for name in list(os.listdir(root)):
     src = os.path.join(root, name)
     if not os.path.isfile(src) or os.path.splitext(name)[1].lower() not in video_exts:
         continue
+
     stem, ext = os.path.splitext(name)
     match_name = re.match(r"^\d+\s+-\s+(.*)$", stem)
     title = match_name.group(1) if match_name else stem
-    found = None
+
+    # yt-dlp metadata is the preferred source when it supplies both values.
+    # Filename parsing remains the fallback for videos without useful metadata.
+    info_path = os.path.join(root, stem + ".info.json")
+    info = {}
+    if os.path.isfile(info_path):
+        try:
+            with open(info_path, encoding="utf-8") as handle:
+                info = json.load(handle)
+        except (OSError, ValueError):
+            info = {}
+
+    metadata_season = as_positive_int(info.get("season_number"))
+    metadata_episode = as_positive_int(info.get("episode_number"))
+
+    filename_match = None
     for pattern in patterns:
-        found = pattern.search(title)
-        if found:
+        filename_match = pattern.search(title)
+        if filename_match:
             break
-    season_match = season_only.search(title)
-    if found:
-        season, episode = int(found.group(1)), int(found.group(2))
-        episode_title = clean_episode_title(title[:found.start()] + " " + title[found.end():])
-        season_dir = "Season %02d" % season
-        new_name = "%s S%02dE%02d%s" % (
-            series, season, episode,
-            (" - " + episode_title) if episode_title else ""
-        ) + ext
-    elif season_match:
-        season = int(season_match.group(1))
+
+    season_match = next((p.search(title) for p in season_only_patterns if p.search(title)), None)
+
+    if metadata_season is not None and metadata_episode is not None:
+        season, episode = metadata_season, metadata_episode
+        # Strip a recognised numbering marker from the display title, if present.
+        title_match = filename_match
+        episode_title = clean_episode_title(
+            title[:title_match.start()] + " " + title[title_match.end()]
+        ) if title_match else clean_episode_title(title)
+    elif filename_match:
+        season, episode = int(filename_match.group(1)), int(filename_match.group(2))
+        episode_title = clean_episode_title(
+            title[:filename_match.start()] + " " + title[filename_match.end()]
+        )
+    elif metadata_season is not None or season_match:
+        season = metadata_season if metadata_season is not None else int(season_match.group(1))
         season_dir = "Season %02d" % season
         new_name = name
+        dest_dir = os.path.join(root, season_dir)
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, new_name)
+        if os.path.exists(dest):
+            print("Jellyfin naming skipped (destination exists): " + dest)
+            continue
+        shutil.move(src, dest)
+        old_thumb = os.path.join(root, stem + ".jpg")
+        old_info = os.path.join(root, stem + ".info.json")
+        if os.path.isfile(old_thumb) and not os.path.exists(os.path.join(dest_dir, stem + ".jpg")):
+            shutil.move(old_thumb, os.path.join(dest_dir, stem + ".jpg"))
+        if os.path.isfile(old_info) and not os.path.exists(os.path.join(dest_dir, stem + ".info.json")):
+            shutil.move(old_info, os.path.join(dest_dir, stem + ".info.json"))
+        print("Jellyfin season folder: " + os.path.relpath(dest, root))
+        continue
     else:
         # No reliable season number: retain the current filename and location.
         continue
+
+    season_dir = "Season %02d" % season
+    new_name = "%s S%02dE%02d%s" % (
+        series, season, episode,
+        (" - " + episode_title) if episode_title else ""
+    ) + ext
+
     dest_dir = os.path.join(root, season_dir)
     os.makedirs(dest_dir, exist_ok=True)
     dest = os.path.join(dest_dir, new_name)
     if os.path.exists(dest):
         print("Jellyfin naming skipped (destination exists): " + dest)
         continue
+
     old_thumb = os.path.join(root, stem + ".jpg")
     old_info = os.path.join(root, stem + ".info.json")
     new_stem = os.path.splitext(new_name)[0]
