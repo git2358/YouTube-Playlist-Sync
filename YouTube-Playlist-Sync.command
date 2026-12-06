@@ -143,7 +143,7 @@ def normalise_title(value):
 
 def title_variants(value):
     """Remove YouTube branding and technical suffixes before comparison."""
-    value = clean_episode_title(value)
+    value = unicodedata.normalize("NFKC", clean_episode_title(value))
     # YouTube titles often append channel branding after a full-width or
     # ordinary vertical separator (for example: "｜ Pingu - Official Channel").
     value = re.split(r"\s*[｜|]\s*", value, maxsplit=1)[0]
@@ -300,6 +300,176 @@ def load_episode_database():
     print("Episode database: no confident TVMaze series match for " + series)
     return []
 
+
+def load_wikidata_episode_database():
+    """
+    Fallback episode catalogue from Wikidata.
+    Reuses Picks' multilingual entity search, alias-aware scoring and
+    cached lookup pattern, adapted for television series and episode items.
+    Only structured episode records with both season and episode ordinals
+    are accepted. Wikipedia sitelinks are retained for diagnostics/source
+    traceability; no season numbers are guessed from prose.
+    """
+    path = cache_path(series + " | Wikidata")
+    cached = read_cache(path)
+    if cached and isinstance(cached.get("episodes"), list):
+        print("Episode database: Wikidata cache hit for " + str(cached.get("show_name") or series))
+        return cached["episodes"]
+
+    languages = ("en", "fr", "it", "de", "es", "cs", "ru")
+    entity_ids = set()
+    queries = series_queries(series)
+    for query in queries:
+        for language in languages:
+            try:
+                result = api_json("https://www.wikidata.org/w/api.php?" + urlencode({
+                    "action": "wbsearchentities",
+                    "search": query,
+                    "language": language,
+                    "uselang": "en",
+                    "type": "item",
+                    "limit": 20,
+                    "format": "json",
+                }))
+                for item in result.get("search", []):
+                    if item.get("id"):
+                        entity_ids.add(item["id"])
+            except Exception as exc:
+                print("Wikidata series search warning: " + str(exc))
+                continue
+
+    if not entity_ids:
+        print("Wikidata: no series entity candidates for " + series)
+        return []
+
+    entities = []
+    ids = sorted(entity_ids)
+    for offset in range(0, len(ids), 50):
+        try:
+            data = api_json("https://www.wikidata.org/w/api.php?" + urlencode({
+                "action": "wbgetentities",
+                "ids": "|".join(ids[offset:offset + 50]),
+                "props": "labels|aliases|claims|sitelinks|descriptions",
+                "languages": "en",
+                "sitefilter": "enwiki",
+                "format": "json",
+            }))
+            entities.extend((data.get("entities") or {}).values())
+        except Exception as exc:
+            print("Wikidata entity lookup warning: " + str(exc))
+
+    def entity_aliases(entity):
+        values = []
+        for language_values in (entity.get("aliases") or {}).values():
+            values.extend(item.get("value", "") for item in language_values)
+        return [value for value in values if value]
+
+    def is_series_entity(entity):
+        description = ((entity.get("descriptions") or {}).get("en") or {}).get("value", "").casefold()
+        return any(term in description for term in (
+            "television series", "tv series", "animated series",
+            "animated television", "children's series", "children's television",
+        ))
+
+    def entity_score(entity):
+        if not is_series_entity(entity):
+            return -1.0
+        label = ((entity.get("labels") or {}).get("en") or {}).get("value", "")
+        aliases = entity_aliases(entity)
+        best = max([similarity(query, label) for query in queries] +
+                   [similarity(query, alias) for query in queries for alias in aliases] +
+                   [0.0])
+        if any(normalise_title(label) == normalise_title(query) for query in queries):
+            best += 0.20
+        elif any(normalise_title(alias) == normalise_title(query)
+                 for alias in aliases for query in queries):
+            best += 0.15
+        if entity.get("sitelinks", {}).get("enwiki"):
+            best += 0.03
+        return best
+
+    entities = [entity for entity in entities if entity.get("id") and is_series_entity(entity)]
+    entities.sort(key=entity_score, reverse=True)
+    if not entities or entity_score(entities[0]) < 0.82:
+        print("Wikidata: no sufficiently confident television-series match for " + series)
+        return []
+    if len(entities) > 1 and entity_score(entities[0]) - entity_score(entities[1]) < 0.04:
+        print("Wikidata: ambiguous series match (%s / %s)" % (
+            entities[0].get("id"), entities[1].get("id")))
+        return []
+
+    show = entities[0]
+    show_id = show["id"]
+    wikipedia_title = (show.get("sitelinks") or {}).get("enwiki", {}).get("title")
+    print("Wikidata series match: %s (%s)%s" % (
+        ((show.get("labels") or {}).get("en") or {}).get("value", series),
+        show_id,
+        " | Wikipedia: " + wikipedia_title if wikipedia_title else "",
+    ))
+
+    # P179 = part of series; P1545 = series ordinal; P1476 = title;
+    # P4908 = season. The season item's own P1545 supplies its season ordinal.
+    sparql = """
+    SELECT ?episode ?episodeLabel ?seasonNumber ?episodeNumber ?title WHERE {
+      { ?episode wdt:P179 wd:%s. }
+      UNION
+      { ?episode wdt:P361 wd:%s. }
+      ?episode wdt:P1545 ?episodeNumber.
+      ?episode wdt:P4908 ?season.
+      ?season wdt:P1545 ?seasonNumber.
+      OPTIONAL { ?episode wdt:P1476 ?title. }
+      SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+    }
+    """ % (show_id, show_id)
+    try:
+        response = api_json("https://query.wikidata.org/sparql?" + urlencode({
+            "query": sparql,
+            "format": "json",
+        }))
+        bindings = response.get("results", {}).get("bindings", [])
+    except Exception as exc:
+        print("Wikidata episode query failed: " + str(exc))
+        return []
+
+    usable = []
+    seen = set()
+    for item in bindings:
+        season_raw = (item.get("seasonNumber") or {}).get("value", "")
+        episode_raw = (item.get("episodeNumber") or {}).get("value", "")
+        title_value = (item.get("title") or {}).get("value", "")
+        title = title_value or (item.get("episodeLabel") or {}).get("value", "")
+        season_match = re.search(r"\\d+", str(season_raw))
+        episode_match = re.search(r"\\d+", str(episode_raw))
+        if not season_match or not episode_match or not title:
+            continue
+        season_number = int(season_match.group(0))
+        episode_number = int(episode_match.group(0))
+        if season_number < 1 or episode_number < 1:
+            continue
+        key = (season_number, episode_number, normalise_title(title))
+        if key in seen:
+            continue
+        seen.add(key)
+        usable.append({
+            "season": season_number,
+            "episode": episode_number,
+            "title": title,
+        })
+
+    if usable:
+        write_cache(path, {
+            "cached_at": time.time(),
+            "show_id": show_id,
+            "show_name": ((show.get("labels") or {}).get("en") or {}).get("value", series),
+            "wikipedia_title": wikipedia_title,
+            "source": "Wikidata",
+            "episodes": usable,
+        })
+        print("Episode database loaded: Wikidata (%d numbered episodes)" % len(usable))
+    else:
+        print("Wikidata: no episodes with reliable season and episode ordinals for " + series)
+    return usable
+
 def roman_to_int(value):
     values = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
     total = 0
@@ -346,7 +516,7 @@ def match_episode_title(filename_title, episodes):
     if "treehouse of horror" in normalise_title(series):
         marker = re.search(
             r"\btreehouse\s+of\s+horror\s+(?:episode\s+)?"
-            r"(?:(?=[MDCLXVI])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})|\d{1,2})\b",
+            r"((?=[MDCLXVI])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})|\d{1,2})\b",
             unicodedata.normalize("NFKC", filename_title), re.I,
         )
         if marker:
@@ -500,6 +670,8 @@ for base, dirs, files in os.walk(root):
             if not database_attempted:
                 episode_database = load_episode_database()
                 database_attempted = True
+            if not episode_database:
+                episode_database = load_wikidata_episode_database()
             if episode_database:
                 result = match_episode_title(title, episode_database)
                 if result:
