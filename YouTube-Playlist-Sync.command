@@ -84,60 +84,6 @@ if limit!="all": entries=entries[:int(limit)]
 for i,e in entries: print("%d\t%s"%(e.get("playlist_index") or i,e["id"]))
 PY
 }
-transcode_to_480p() {
-  "$PY" - "$1" <<'PY'
-import glob, os, subprocess, sys
-root = sys.argv[1]
-video_exts = (".mkv", ".mp4", ".webm", ".m4v")
-failed = 0
-for info_path in sorted(glob.glob(os.path.join(root, "**", "*.info.json"), recursive=True)):
-    stem = info_path[:-10]
-    source = next((stem + ext for ext in video_exts if os.path.isfile(stem + ext)), None)
-    if not source:
-        continue
-    temp = stem + ".480p.tmp.mkv"
-    command = [
-        "ffmpeg", "-hide_banner", "-loglevel", "warning", "-y",
-        "-i", source,
-        "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?",
-        "-vf", "scale=-2:480:flags=lanczos",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-        "-pix_fmt", "yuv420p", "-fps_mode", "passthrough",
-        "-c:a", "copy", "-c:s", "copy",
-        "-map_metadata", "0", "-map_chapters", "0",
-        temp
-    ]
-    print("Converting to 480p: " + os.path.basename(source))
-    result = subprocess.run(command)
-    if result.returncode != 0 or not os.path.isfile(temp) or os.path.getsize(temp) == 0:
-        print("ERROR: 480p conversion failed; original retained: " + source)
-        try:
-            if os.path.exists(temp):
-                os.remove(temp)
-        except OSError:
-            pass
-        failed += 1
-        continue
-    destination = stem + ".mkv"
-    try:
-        if source != destination and os.path.exists(destination):
-            raise OSError("an MKV with the same base name already exists")
-        os.replace(temp, destination)
-        if source != destination:
-            os.remove(source)
-        print("Converted: " + os.path.basename(destination))
-    except OSError as exc:
-        print("ERROR: could not install converted video for %s: %s" % (source, exc))
-        try:
-            os.remove(temp)
-        except OSError:
-            pass
-        failed += 1
-if failed:
-    print("ERROR: %d video(s) could not be converted to 480p." % failed)
-    sys.exit(1)
-PY
-}
 organise_jellyfin() {
   "$PY" - "$1" "$2" <<'PY'
 import os, re, sys, shutil
@@ -328,12 +274,11 @@ sync_one() {
   if [ "$mode" = replace ]; then rm -rf "$stage"; mkdir -p "$stage" || return 1; out="$stage"
   else mkdir -p "$target" || return 1; out="$target"; fi
   cookie_args=(); [ "${YOUTUBE_COOKIES:-safari}" = safari ] && cookie_args=(--cookies-from-browser safari)
-  if ! "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items "$indexes" -f "bv*+ba/b" -S "height~480,fps,codec:h264" --merge-output-format mkv \
+  if ! "$YTDLP" "${cookie_args[@]}" --yes-playlist --playlist-items "$indexes" -f "bv*[height>=480]+ba/b[height>=480]" -S "+height,fps,+vcodec:h264" --merge-output-format mkv \
       --write-thumbnail --write-info-json --convert-thumbnails jpg --windows-filenames --no-overwrites --newline \
       -o "$out/%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s" "$url" >>"$LOG" 2>&1; then
     say "ERROR: download failed; old files retained."; [ "$mode" = replace ] && rm -rf "$stage"; return 1
   fi
-  transcode_to_480p "$out" >>"$LOG" 2>&1 || { say "ERROR: 480p conversion failed; playlist marked failed and existing library retained." [ "$mode" = replace ] && rm -rf "$stage"; return 1; }
   download_series_poster "$n" "$url" "$out" || say "WARNING: continuing without a new series poster."
   organise_jellyfin "$out" "$folder" >>"$LOG" 2>&1 || { say "WARNING: Jellyfin filename organisation had an issue; downloaded files retained."; }
   write_nfo_files "$out" "$meta" "$folder" >>"$LOG" 2>&1 || { say "WARNING: NFO generation had an issue; downloaded files retained."; }
